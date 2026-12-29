@@ -20,3 +20,7 @@ The default release is unsigned. The Play upload build uses a separate local sig
 - Map tiles © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). [Leaflet 1.9.4](https://leafletjs.com/) is bundled under the [BSD 2-Clause license](src/main/assets/leaflet-license). Bus and tram symbols are credited in [transport-icons.txt](src/main/assets/transport-icons.txt).
 
 See the [privacy policy](PRIVACY.md) for network requests and local storage.
+
+## License
+
+The app's original source code is licensed under the [Apache License 2.0](LICENSE). Third-party data, artwork and libraries retain the terms described above.
