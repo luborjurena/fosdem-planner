@@ -1,0 +1,13 @@
+# FOSDEM 2027 Planner privacy policy
+
+Published by skHosting.eu. Contact support@skhosting.eu for privacy questions.
+
+Your saved talks and downloaded schedule stay on your device. The app stores your selections until you remove them, clear app storage or uninstall the app. It replaces the cached program when it receives an updated schedule. No account is required. The app has no advertising, analytics or tracking software.
+
+The app connects directly to fosdem.org over HTTPS to download the schedule and speaker list. When you open the map it requests map tiles from tile.openstreetmap.org. Opening or refreshing Transit retrieves the citywide STIB-MIVB waiting times from the Belgian Mobility open data portal (api-management-discovery-production.azure-api.net). The selected stop is saved on the device and filtered locally. These requests expose your IP address and standard network headers to the respective service. Tile requests identify the area shown on the map. The app does not request device location or send your personal schedule to these services.
+
+If you enable Live vehicles, the app encrypts your Belgian Mobility API key on your device using Android Keystore. It sends the key only to api.belgianmobility.io over HTTPS to fetch vehicle positions while the map is open. The app estimates positions near campus locally. You can pause updates or delete the key in Map → Live vehicles.
+
+The providers operate their own services and control their server logs and retention. See the [FOSDEM privacy policy](https://fosdem.org/2027/privacy/), [OpenStreetMap Foundation privacy policy](https://osmfoundation.org/wiki/Privacy_Policy) and [Belgian Mobility data terms](https://data.belgianmobility.io/en/terms.html). Links to event pages and other websites open in your browser.
+
+skHosting.eu receives no app usage logs or personal schedules. If you email support, we use your address and message to answer you and keep the correspondence only as long as needed for support. You can request deletion by emailing support@skhosting.eu.

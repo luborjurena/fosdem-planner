@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="leaflet.css">
+<style>
+body { margin:0 }
+#map { height:100vh; background:#ece9f5 }
+.map-label { background:#31215f; color:white; font-size:14px; font-weight:bold; border:none; border-radius:8px }
+.leaflet-control-attribution { font-size:12px }
+.dark #map { background:#191624 }
+.dark .leaflet-tile-pane { filter:invert(1) hue-rotate(180deg) brightness(0.85) }
+.dark .leaflet-control a, .dark .leaflet-control-attribution { background:#251c38; color:#efe9fc }
+.dark .map-label { background:#ddceff; color:#241636 }
+.stop, .stop-control { display:flex; align-items:center; justify-content:center; color:white }
+.stop svg { background:#00675f; padding:5px; border:2px solid white; border-radius:50%; box-shadow:0 1px 5px #0006 }
+.stop-control { background:#00675f; font:bold 14px sans-serif; gap:6px; border:2px solid white; border-radius:12px; padding:9px; box-shadow:0 1px 5px #0005 }
+.stop-name { white-space:normal; width:max-content; max-width:90px; text-align:center; line-height:1.15; color:#004942; background:#e1fff6; border:none; font-weight:bold; padding:2px 5px; border-radius:5px }
+.stop-name:before { display:none }
+.overview .map-label { display:none }
+.overview .stop svg { width:16px; height:16px }
+
+.live-marker { display:grid; place-items:center; background:white; color:#251835; box-shadow:0 1px 5px #0007; font:bold 14px sans-serif; border-radius:8px; border:2px solid #392456; box-sizing:border-box }
+
+.live-marker > span { display:flex; align-items:center; gap:3px }
+.live-marker img { width:17px; height:17px }
+.heading { filter:drop-shadow(0 0 1px white) }
+</style>
+<script>
+document.documentElement.classList.toggle('dark', location.search === '?theme=dark')
+</script>
+<div id="map"></div>
+<script src="leaflet.js"></script>
+<script src="map.js"></script>

@@ -1,0 +1,19 @@
+<resources>
+    <string name="updating_schedule">Updating schedule…</string>
+    <string name="campus_location">ULB Solbosch · Brussels</string>
+    <string name="track_scope">%1$s · %2$s</string>
+    <string name="track">Track</string>
+    <string name="offline_summary">Offline · %1$s</string>
+    <string name="saved_summary">%1$d saved · %2$d overlapping</string>
+    <plurals name="talk_summary">
+        <item quantity="one">%1$d talk · Brussels time</item>
+        <item quantity="other">%1$d talks · Brussels time</item>
+    </plurals>
+    <string name="overlap_count">Overlaps (%1$d)</string>
+    <string name="live_talk">● Live</string>
+    <string name="overlapping_talk">Overlaps a saved talk</string>
+    <string name="stop_selector">%1$s   ▾</string>
+    <string name="live_vehicles">Live vehicles</string>
+    <string name="connecting">Live · Connecting…</string>
+    <string name="nearby">● Live · %1$d nearby</string>
+</resources>

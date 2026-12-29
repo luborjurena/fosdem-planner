@@ -1,0 +1,33 @@
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:9.3.2' }
+}
+apply plugin: 'com.android.application'
+repositories { google(); mavenCentral() }
+
+android {
+    namespace 'eu.skhosting.solbosch'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'eu.skhosting.solbosch'
+        minSdk 26
+        targetSdk 36
+        versionCode 6
+        versionName '1.5'
+    }
+    // F-Droid builds an unsigned release. Only the Play upload build needs the local key.
+    if (System.getenv('SOLBOSCH_KEY_PASSWORD')) {
+        signingConfigs {
+            release {
+                storeFile file(System.getProperty('user.home') + '/.android/solbosch.p12')
+                keyAlias 'upload'
+                storePassword System.getenv('SOLBOSCH_KEY_PASSWORD')
+                keyPassword storePassword
+            }
+        }
+        buildTypes {
+            release { signingConfig signingConfigs.release }
+        }
+    }
+}
+dependencies { testImplementation 'junit:junit:4.13.2' }
