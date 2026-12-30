@@ -21,7 +21,11 @@ final class TransitBoard extends LinearLayout {
     private Transit.Stop stop;
     private LinearLayout departures;
     private ScrollView transitScroll;
-    private TextView stopButton, source;
+    private TextView stopButton, source, showStop;
+    private final TextView destinationButton;
+    private String destination = "";
+    private Transit.Stop earliest;
+    private volatile org.json.JSONObject evenings;
     private boolean loadingTransit;
     private long retryAt;
     private String transitError;
@@ -65,12 +69,14 @@ final class TransitBoard extends LinearLayout {
         host.round(stopButton, host.tint, 14);
         LinearLayout stopRow = host.row();
         stopRow.addView(stopButton,host.weight());
-        TextView showStop = host.button("Map", () -> onShowStop.accept(stop));
+        showStop = host.button("Map", () -> onShowStop.accept(earliest==null ? stop : earliest));
         showStop.setCompoundDrawables(host.icon(R.drawable.ic_map,host.accent,19),null,null,null);
         showStop.setCompoundDrawablePadding(host.dp(6));
         showStop.setContentDescription("Show selected stop on map");
         stopRow.addView(showStop);
         addView(stopRow);
+        destinationButton = host.button("Compare stops by destination  ▾",this::compare);
+        addView(destinationButton);
         transitScroll = new ScrollView(host);
         departures = host.column();
         transitScroll.addView(departures);
@@ -93,9 +99,58 @@ final class TransitBoard extends LinearLayout {
     }
 
     void selectStop(Transit.Stop selected) {
+        destination = "";
         stop = selected;
         prefs.edit().putString("stop", stop.name()).apply();
         transitScroll.scrollTo(0, 0);
+    }
+
+    private void compare() {
+        java.util.TreeSet<String> choices = new java.util.TreeSet<>();
+        if (transit != null) {
+            Instant now = Instant.now();
+            for (Transit.Departure d : transit.departures)
+                if (!d.time.isBefore(now)) choices.add(d.destination);
+        }
+        if (!destination.isEmpty()) choices.add(destination);
+        java.util.List<String> names = new java.util.ArrayList<>(choices);
+        names.add(0,"All destinations at " + stop.name);
+        new AlertDialog.Builder(host).setTitle("Destination across all stops")
+                .setSingleChoiceItems(names.toArray(new String[0]),destination.isEmpty()?0:names.indexOf(destination),
+                        (dialog,index) -> {
+                            dialog.dismiss();
+                            destination = index==0 ? "" : names.get(index);
+                            transitScroll.scrollTo(0,0);
+                            renderTransit();
+                        }).show();
+    }
+
+    // The map shares the board's response. Selecting markers never polls STIB.
+    void shareWith(android.webkit.WebView map) {
+        status.setText(loadingTransit ? host.getString(R.string.checking_departures) : host.getString(R.string.campus_location));
+        if (transitError!=null) {
+            Toast.makeText(host,transitError,Toast.LENGTH_SHORT).show();
+        }
+        if (transit == null) return;
+        org.json.JSONArray rows = new org.json.JSONArray();
+        for (Transit.Departure d : transit.departures) {
+            rows.put(new org.json.JSONArray().put(d.stop.name()).put(d.line)
+                    .put(d.destination).put(d.time.toEpochMilli()).put(d.note));
+        }
+        map.evaluateJavascript("window.showDepartures("+rows+","+transit.fetched.toEpochMilli()+")",null);
+    }
+
+    private String lastService(Transit.Departure d, Instant now) {
+        if (evenings==null) return "";
+        java.time.ZonedDateTime local = now.atZone(Program.BRUSSELS);
+        if (local.getHour()>=4 && local.getHour()<18) return "";
+        java.time.LocalDate day = local.minusHours(4).toLocalDate();
+        org.json.JSONObject times = evenings.optJSONObject(day.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE));
+        if (times==null) return "";
+        int seconds = times.optInt(d.point+":"+d.line+":"+d.destination,-1);
+        if (seconds<0) return "";
+        java.time.ZonedDateTime last = day.atStartOfDay(Program.BRUSSELS).plusSeconds(seconds);
+        return "Last scheduled · " + Program.TIME.format(last);
     }
 
     void refreshTransit(boolean manual) {
@@ -113,6 +168,11 @@ final class TransitBoard extends LinearLayout {
         transitWorker.execute(() -> {
             try {
                 Transit next = Transit.fetch();
+                if (evenings==null) {
+                    try {
+                        evenings = new org.json.JSONObject(Program.read(host.getAssets().open("last-departures.json")));
+                    } catch (IOException | org.json.JSONException ignored) { }
+                }
                 host.runOnUiThread(() -> finishTransit(next, null, REFRESH_SECONDS));
             } catch (Transit.RateLimitException e) {
                 host.runOnUiThread(() -> finishTransit(null, "STIB request limit reached. Try again later.", 300));
@@ -129,19 +189,28 @@ final class TransitBoard extends LinearLayout {
         transitError = error;
         if (next != null) transit = next;
         if (active) renderTransit();
+        else host.shareDepartures();
     }
 
     private void renderTransit() {
-        stopButton.setText(host.getString(R.string.stop_selector,stop.name));
+        if (!active) {
+            if (loadingTransit) status.setText(host.getString(R.string.checking_departures));
+            return;
+        }
+        earliest = null;
+        showStop.setVisibility(destination.isEmpty() ? VISIBLE : INVISIBLE);
+        stopButton.setText(host.getString(R.string.stop_selector,destination.isEmpty() ? stop.name : "All stops"));
+        destinationButton.setText(destination.isEmpty() ? "Compare stops by destination  ▾" : "All stops → "+destination+"  ▾");
         departures.removeAllViews();
         Instant now = Instant.now();
         long age = transit == null ? 0 : Duration.between(transit.fetched, now).getSeconds();
         boolean stale = age >= 120 || age < 0;
         String updated = transit == null ? "STIB / MIVB" :
                 "Updated " + Program.TIME.format(transit.fetched.atZone(Program.BRUSSELS));
-        status.setText(loadingTransit ? "Checking departures…" : updated + " · Brussels");
+        status.setText(loadingTransit ? host.getString(R.string.checking_departures) : updated + " · Brussels");
         source.setText(transit == null ? "STIB / MIVB Open Data" :
                 "Source: STIB-MIVB – Open Data – " + transit.fetched.atZone(Program.BRUSSELS).toLocalDate());
+        destinationButton.setVisibility(transit!=null && !stale ? VISIBLE : GONE);
         if (transitError != null) transitMessage(transitError);
         if (transit == null) return;
         if (stale) {
@@ -149,8 +218,14 @@ final class TransitBoard extends LinearLayout {
             return;
         }
         int count = 0;
+        java.util.Map<String,Integer> seen = new java.util.HashMap<>();
+
         for (Transit.Departure d : transit.departures) {
-            if (d.stop != stop || d.time.isBefore(now)) continue;
+            if (d.time.isBefore(now)) continue;
+            if (destination.isEmpty() ? d.stop!=stop : !d.destination.equals(destination)) continue;
+            String group = d.stop.name()+":"+d.line+":"+d.destination;
+            int order = seen.merge(group,1,Integer::sum);
+            if (order>3) continue;
             count++;
             LinearLayout card = host.row();
             host.round(card, host.surface, 14);
@@ -165,7 +240,21 @@ final class TransitBoard extends LinearLayout {
             host.round(badge,tram ? host.accent : host.teal,10);
             card.addView(badge);
             route.setPadding(host.dp(12),0,host.dp(6),0);
-            route.addView(host.label(d.service().split(" ")[0], 13, host.muted, false));
+            if (destination.isEmpty()) {
+                route.addView(host.label(d.service().split(" ")[0], 13, host.muted, false));
+            } else {
+                boolean first = count==1;
+                if (first) {
+                    earliest = d.stop;
+                    showStop.setVisibility(VISIBLE);
+                }
+                route.addView(host.label(d.stop.name + (first ? " · Earliest" : ""),15,host.teal,true));
+                card.setOnClickListener(v -> { selectStop(d.stop); renderTransit(); });
+            }
+            if (order==1) {
+                String last = lastService(d,now);
+                if (!last.isEmpty()) route.addView(host.label(last,13,host.warning,true));
+            }
             route.addView(host.label(d.destination, 16, host.ink, true));
             if (!d.note.isEmpty()) route.addView(host.label(d.note, 13, host.muted, false));
             card.addView(route, host.weight());
@@ -182,7 +271,7 @@ final class TransitBoard extends LinearLayout {
             params.topMargin = host.dp(8);
             departures.addView(card, params);
         }
-        if (count == 0 && !loadingTransit) transitMessage("No upcoming departures reported for this stop.");
+        if (count == 0 && !loadingTransit) transitMessage("No upcoming departures reported for this selection.");
     }
 
     private void transitMessage(String message) {

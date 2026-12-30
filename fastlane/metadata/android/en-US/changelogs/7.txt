@@ -1,0 +1,1 @@
+Compare departures by destination and see upcoming departures on the campus map. With Live vehicles enabled, filter by line and direction, find vehicles approaching a stop and tap a bus or tram to see its route, next stop and estimated time to get there.

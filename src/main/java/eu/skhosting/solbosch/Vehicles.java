@@ -15,7 +15,7 @@ final class Vehicles {
         Rejected(int status) { this.status = status; }
     }
 
-    JSONArray fetch(Context context, String key) throws Exception {
+    JSONObject fetch(Context context, String key) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(URL_POSITIONS).openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setUseCaches(false);
@@ -35,8 +35,10 @@ final class Vehicles {
         }
     }
 
-    private JSONArray positions(JSONArray results) throws JSONException {
-        JSONArray out = new JSONArray();
+    private JSONObject positions(JSONArray results) throws JSONException {
+        JSONArray points = new JSONArray();
+        JSONObject paths = new JSONObject();
+        JSONObject segments = routes.getJSONObject("segments");
         for (int i=0; i<results.length(); i++) {
             JSONObject row = results.optJSONObject(i);
             if (row == null) continue;
@@ -47,34 +49,63 @@ final class Vehicles {
             for (int j=0; j<fleet.length(); j++) {
                 JSONObject v = fleet.optJSONObject(j);
                 if (v == null) continue;
-                JSONObject directions = routes.optJSONObject(line+":"+v.optString("pointId"));
+                JSONObject directions = segments.optJSONObject(line+":"+v.optString("pointId"));
                 if (directions == null) continue;
-                JSONArray route = directions.optJSONArray(v.optString("directionId"));
-                // Some terminal IDs differ from GTFS. Use the common outbound
-                // segment only if the platform has a single direction of travel.
-                if (route == null) {
-                    route = directions.getJSONArray(directions.keys().next());
-                    JSONArray path = route.getJSONArray(1);
-                    java.util.Iterator<String> keys = directions.keys();
-                    while (keys.hasNext() && path.length()>1) {
-                        JSONArray other = directions.getJSONArray(keys.next()).getJSONArray(1);
-                        if (other.length()>1 && distance(path.getJSONArray(path.length()-1),
-                                other.getJSONArray(other.length()-1))>80) {
-                            route = null;
-                            break;
-                        }
-                    }
-                    if (route == null) continue;
-                }
+                JSONArray segment = directions.optJSONArray(v.optString("directionId"));
+                boolean inferred = segment == null;
+                if (inferred) segment = commonDirection(directions);
+                if (segment == null) continue;
+                String shape = segment.getString(0);
+                int index = segment.getInt(1);
+                JSONObject route = routes.getJSONObject("routes").getJSONObject(shape);
+                JSONArray stops = route.getJSONArray("stops");
+                JSONArray from = stops.getJSONArray(index);
+                JSONArray to = stops.getJSONArray(Math.min(index+1,stops.length()-1));
                 double metres = v.optDouble("distanceFromPoint",-1);
                 if (metres<0 || !Double.isFinite(metres)) continue;
-                JSONArray point = locate(route.getJSONArray(1),metres);
+                JSONArray point = locate(route.getJSONArray("path"),from.getInt(2),to.getInt(2),metres);
                 if (point == null || Math.hypot((point.getDouble(0)-50.8131)*111200,
                         (point.getDouble(1)-4.3824)*70300)>1050) continue;
-                out.put(point.put(line).put(route.getString(0)).put(route.getBoolean(2)));
+                double length = point.getDouble(3);
+                double left = Math.max(0,length-metres);
+                int seconds = length>0 ? (int)Math.round((to.getInt(3)-from.getInt(3))*left/length) : 0;
+                points.put(new JSONObject().put("lat",point.getDouble(0)).put("lng",point.getDouble(1))
+                        .put("angle",point.get(2)).put("line",line).put("shape",shape).put("index",index)
+                        .put("left",Math.round(left)).put("seconds",seconds).put("atStop",metres==0)
+                        .put("inferred",inferred));
+                if (!paths.has(shape)) {
+                    JSONArray calls = new JSONArray();
+                    for (int k=0;k<stops.length();k++) {
+                        JSONArray call = stops.getJSONArray(k);
+                        Transit.Stop local = Transit.Stop.forPoint(call.getString(0));
+                        calls.put(new JSONObject().put("name",local==null ? call.getString(1) : local.name)
+                                .put("id",local==null ? "" : local.name()).put("vertex",call.getInt(2)));
+                    }
+                    paths.put(shape,new JSONObject().put("stops",calls).put("path",route.getJSONArray("path"))
+                            .put("destination",route.getString("head")).put("bus",route.getBoolean("bus")));
+                }
             }
         }
-        return out;
+        return new JSONObject().put("points",points).put("routes",paths);
+    }
+
+    // Some live terminal IDs differ from GTFS. Use the most frequent variant
+    // only if all outbound trips agree on the next platform.
+    private JSONArray commonDirection(JSONObject directions) throws JSONException {
+        JSONArray best = null;
+        String next = null;
+        java.util.Iterator<String> keys = directions.keys();
+        while (keys.hasNext()) {
+            JSONArray option = directions.getJSONArray(keys.next());
+            JSONArray stops = routes.getJSONObject("routes").getJSONObject(option.getString(0)).getJSONArray("stops");
+            int i = option.getInt(1)+1;
+            if (i>=stops.length()) continue;
+            String platform = stops.getJSONArray(i).getString(0);
+            if (next != null && !next.equals(platform)) return null;
+            next = platform;
+            if (best==null) best=option;
+        }
+        return best;
     }
 
     private static double distance(JSONArray a, JSONArray b) throws JSONException {
@@ -88,21 +119,25 @@ final class Vehicles {
                 (b.getDouble(0)-a.getDouble(0))*111200));
     }
 
-    private static JSONArray locate(JSONArray path, double remaining) throws JSONException {
-        JSONArray a = path.getJSONArray(0);
+    private static JSONArray locate(JSONArray path, int start, int end, double offset) throws JSONException {
+        JSONArray a = path.getJSONArray(start);
+        double length = 0;
+        for (int i=start+1; i<=end; i++) length += distance(path.getJSONArray(i-1),path.getJSONArray(i));
+        if (offset>length+45) return null;
+        double remaining = Math.min(offset,length);
         Object angle = JSONObject.NULL;
-        for (int i=1; i<path.length(); i++) {
+        for (int i=start+1; i<=end; i++) {
             JSONArray b = path.getJSONArray(i);
-            double length = distance(a,b);
-            if (length>0) angle = bearing(a,b);
-            if (length>0 && remaining<=length) {
-                double f = remaining/length;
+            double step = distance(a,b);
+            if (step>0) angle = bearing(a,b);
+            if (step>0 && remaining<=step) {
+                double f = remaining/step;
                 return new JSONArray().put(a.getDouble(0)*(1-f)+b.getDouble(0)*f)
-                        .put(a.getDouble(1)*(1-f)+b.getDouble(1)*f).put(angle);
+                        .put(a.getDouble(1)*(1-f)+b.getDouble(1)*f).put(angle).put(length);
             }
-            remaining -= length;
+            remaining -= step;
             a = b;
         }
-        return remaining<=45 ? new JSONArray().put(a.getDouble(0)).put(a.getDouble(1)).put(angle) : null;
+        return new JSONArray().put(a.getDouble(0)).put(a.getDouble(1)).put(angle).put(length);
     }
 }

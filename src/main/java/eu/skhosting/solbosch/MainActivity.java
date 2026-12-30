@@ -254,7 +254,7 @@ public class MainActivity extends Activity {
         heading.addView(status);
         header.addView(heading, weight());
         refresh = iconButton(R.drawable.ic_refresh, "Refresh schedule", () -> {
-            if (tab == TRANSIT) board.refreshTransit(true);
+            if (tab == TRANSIT || tab == MAP) board.refreshTransit(true);
             else sync();
         });
         header.addView(refresh);
@@ -618,8 +618,7 @@ public class MainActivity extends Activity {
         filters.setVisibility(tab == SCHEDULE ? View.VISIBLE : View.GONE);
         planFilters.setVisibility(tab == PLAN ? View.VISIBLE : View.GONE);
         title.setText(TITLES[tab]);
-        refresh.setVisibility(tab == MAP ? View.GONE : View.VISIBLE);
-        refresh.setContentDescription(tab == TRANSIT ? "Refresh departures" : "Refresh schedule");
+        refresh.setContentDescription(tab == TRANSIT || tab == MAP ? "Refresh departures" : "Refresh schedule");
         board.stopUpdates();
         board.setVisibility(tab == TRANSIT ? View.VISIBLE : View.GONE);
         if (tab == TRANSIT && foreground) board.start();
@@ -929,7 +928,12 @@ public class MainActivity extends Activity {
         navigate(MAP,"");
     }
 
+    void shareDepartures() {
+        if (tab == MAP && mapReady) board.shareWith(map);
+    }
+
     private void startVehicles() {
+        shareDepartures();
         if (foreground && tab == MAP && mapReady) fleet.start(map);
     }
 
@@ -946,7 +950,7 @@ public class MainActivity extends Activity {
         map.getSettings().setJavaScriptEnabled(true);
         map.getSettings().setAllowFileAccess(false);
         map.getSettings().setAllowContentAccess(false);
-        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.5 (support@skhosting.eu)");
+        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.6 (support@skhosting.eu)");
         map.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 if (map != view) return;

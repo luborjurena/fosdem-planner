@@ -43,14 +43,16 @@ const stops = [
     ['LEGRAND', 'Legrand', 50.81602, 4.37164],
     ['IXELLES', 'Cimetière d’Ixelles', 50.81599, 4.39064]
 ];
+const stopMarkers = new Map();
 const stopBounds = L.latLngBounds([]);
 const vehicle = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5 19q-2-1-2-4V5q0-4 9-4t9 4v10q0 3-2 4v3h-3v-2H8v2H5zM6 6v6h12V6zM6 15v2h3v-2zm9 0v2h3v-2z"/></svg>';
 for (const [id, name, lat, lng] of stops) {
     stopBounds.extend([lat, lng]);
     const icon = L.divIcon({className:'stop', html:vehicle, iconSize:[42,42]});
     const marker = L.marker([lat,lng], {icon, title:name + ' · Departures'}).addTo(campus);
-    marker.on('click', () => { location.href = 'planner://stop/' + id; });
-    const side = ['JEANNE','BUYL','LEGRAND'].includes(id) ? 'top' : id === 'ULB' ? 'right' : 'bottom';
+    stopMarkers.set(id,marker);
+    marker.on('click', () => selectStop(id));
+    const side = ['JEANNE','BUYL','LEGRAND','IXELLES'].includes(id) ? 'top' : id === 'ULB' ? 'right' : 'bottom';
     const offset = side === 'top' ? [0,-10] : side === 'right' ? [10,0] : [0,10];
     marker.bindTooltip(name, {permanent:true, direction:side, offset, className:'stop-name'});
     const label = marker.getTooltip().getElement();
@@ -64,6 +66,7 @@ const button = L.DomUtil.create('button','stop-control');
 function adjustLabels() {
     button.innerHTML = vehicle + (campus.getZoom() < 16 ? ' Campus' : ' All stops');
     campus.getContainer().classList.toggle('overview', campus.getZoom() < 16);
+    campus.getContainer().classList.toggle('city', campus.getZoom() < 14);
 }
 campus.on('zoomend', adjustLabels);
 adjustLabels();
@@ -71,6 +74,7 @@ const overview = L.control({position:'topright'});
 overview.onAdd = function () {
     L.DomEvent.disableClickPropagation(button);
     button.onclick = () => {
+        closeDetail();
         if (campus.getZoom() < 16) campus.setView([50.8131,4.3824],16);
         else campus.fitBounds(stopBounds, {padding:[50,62], maxZoom:15.9});
     };
@@ -82,19 +86,33 @@ overview.addTo(campus);
 // Lay out the badges around their points so vehicles at one stop remain selectable.
 const fleet = L.layerGroup().addTo(campus);
 let estimates = [];
+let live = false;
+let selectedVehicle = null;
+let selectedStop = '';
+let filterLine = '', filterDirection = '';
+let departures = [], fetched = 0;
+const routeLayer = L.layerGroup().addTo(campus);
+const sheet = document.getElementById('sheet');
+const filters = document.getElementById('filters');
+const lineFilter = document.getElementById('line');
+const directionFilter = document.getElementById('direction');
 let attribution = '';
 function drawFleet() {
     fleet.clearLayers();
     if (!estimates.length) return;
     const rect = campus.getContainer().getBoundingClientRect();
-    const occupied = Array.from(document.querySelectorAll('.stop svg, .stop-name, .map-label, .leaflet-control'))
+    const occupied = Array.from(document.querySelectorAll('.stop svg, .stop-name, .map-label, .leaflet-control, #sheet, #filters'))
+        .filter(el => getComputedStyle(el).visibility !== "hidden")
         .map(el => el.getBoundingClientRect()).filter(r => r.width)
         .map(r => [r.left-rect.left, r.top-rect.top, r.right-rect.left, r.bottom-rect.top]);
-    for (const [lat, lng] of estimates) {
+    const visible = selectedVehicle && campus.getZoom()<14 ? [selectedVehicle] : estimates.filter(matches);
+    if (selectedVehicle) visible.sort((a,b) => Number(b===selectedVehicle)-Number(a===selectedVehicle));
+    for (const {lat, lng} of visible) {
         const {x,y} = campus.latLngToContainerPoint([lat,lng]);
         occupied.push([x-9,y-9,x+9,y+9]);
     }
-    for (const [lat, lng, angle, line, destination, bus] of estimates) {
+    for (const item of visible) {
+        const {lat, lng, angle, line, destination, bus} = item;
         const w = 23 + Math.max(0,line.length-2)*4;
         const p = campus.latLngToContainerPoint([lat,lng]);
         if (p.x<0 || p.y<0 || p.x>rect.width || p.y>rect.height) continue;
@@ -129,24 +147,207 @@ function drawFleet() {
         symbol.src = bus ? 'bus.svg' : 'tramway.svg';
         symbol.alt = bus ? 'Bus' : 'Tram';
         badge.append(symbol, line);
-        const icon = L.divIcon({className:'live-marker', html:badge, iconSize:[w*2,24]});
+        const icon = L.divIcon({className:'live-marker' + (item===selectedVehicle ? ' active' : ''), html:badge, iconSize:[w*2,24]});
         const title = (bus ? 'Bus ' : 'Tram ') + line + ' → ' + destination + ' · Estimated position';
         const marker = L.marker(pos,{icon,title,zIndexOffset:1000,autoPanOnFocus:false}).addTo(fleet);
-        const tip = document.createElement('span');
-        tip.textContent = title;
-        marker.bindPopup(tip, {offset:[0,-10],autoPan:false});
+        marker.on('click', () => selectVehicle(item));
     }
 }
 campus.on('moveend', drawFleet);
-window.showVehicles = function (points, date) {
+
+function approaching(item,id) {
+    return item.stops.slice(item.index+(item.atStop ? 0 : 1)).some(stop => stop.id===id);
+}
+function matches(item) {
+    return (!selectedStop || approaching(item,selectedStop)) &&
+        (!filterLine || item.line===filterLine) &&
+        (!filterDirection || item.destination===filterDirection);
+}
+
+function options(select,values,current,label) {
+    const counts = new Map();
+    for (const value of values) counts.set(value,(counts.get(value)||0)+1);
+    if (current && !counts.has(current)) counts.set(current,0);
+    select.replaceChildren(new Option(label+' · '+values.length,''));
+    for (const [key,n] of [...counts].sort(([a],[b]) => a.localeCompare(b,'en',{numeric:true}))) {
+        select.add(new Option(key+' · '+n,key));
+    }
+    select.value = current;
+}
+function updateFilters() {
+    filters.hidden = !live || !!selectedVehicle;
+    const items = estimates.filter(v => !selectedStop || approaching(v,selectedStop));
+    options(lineFilter,items.map(v=>v.line),filterLine,'All lines');
+    options(directionFilter,items.filter(v=>!filterLine || v.line===filterLine)
+        .map(v=>v.destination),filterDirection,'Direction');
+}
+lineFilter.onchange = () => {
+    filterLine = lineFilter.value;
+    filterDirection = '';
+    fitFiltered();
+};
+directionFilter.onchange = () => { filterDirection = directionFilter.value; fitFiltered(); };
+function fitFiltered() {
+    render();
+    const points = estimates.filter(matches).map(v=>[v.lat,v.lng]);
+    if (selectedStop) points.push(stopMarkers.get(selectedStop).getLatLng());
+    if (points.length) campus.fitBounds(L.latLngBounds(points),{
+        paddingTopLeft:[55,95],paddingBottomRight:[55,sheet.offsetHeight+80],maxZoom:16.5});
+}
+
+function row(tag,text,style='') {
+    const el = document.createElement(tag);
+    el.className = style;
+    el.textContent = text;
+    sheet.append(el);
+    return el;
+}
+function closeDetail() {
+    selectedStop = '';
+    selectedVehicle = null;
+    render();
+}
+campus.on('click', closeDetail);
+function selectVehicle(item) {
+    selectedVehicle = item;
+    selectedStop = '';
+    render();
+    campus.panInside([item.lat,item.lng], {paddingTopLeft:[55,85],paddingBottomRight:[55,sheet.offsetHeight+92]});
+}
+function selectStop(id) {
+    selectedVehicle = null;
+    selectedStop = id;
+    filterLine = filterDirection = '';
+    render();
+    const center = stopMarkers.get(id).getLatLng();
+    const incoming = estimates.filter(matches);
+    if (incoming.length) {
+        campus.fitBounds(L.latLngBounds([center,...incoming.map(v=>[v.lat,v.lng])]),{
+            paddingTopLeft:[62,100],paddingBottomRight:[62,sheet.offsetHeight+90],maxZoom:17});
+    } else {
+        campus.panInside(center,{paddingTopLeft:[75,110],paddingBottomRight:[75,sheet.offsetHeight+82]});
+    }
+}
+function vehicleDetail(item) {
+    const {index,stops,path,atStop,line,destination,bus,left,seconds} = item;
+    const next = stops[index+1];
+    const color = dark ? '#9aebff' : '#0059bd';
+    L.polyline(path,{color:dark?'#16122a':'white',weight:9,interactive:false}).addTo(routeLayer);
+    L.polyline(path,{color,weight:5,interactive:false}).addTo(routeLayer);
+    for (const stop of stops) {
+        L.circleMarker(path[stop.vertex],{radius:stop===next?7:4,weight:2,color,
+            fillColor:stop===next?'#ffbf24':'white',fillOpacity:1,interactive:false}).addTo(routeLayer);
+    }
+    row('h3',(bus?'Bus ':'Tram ')+line+' → '+destination);
+    row('div',(atStop?'At ':'Previous · ')+stops[index].name,'muted');
+    if (next) {
+        const time = seconds>0 ? ' · '+wait(seconds*1000) : '';
+        row('strong','Next · '+next.name+' · ≈ '+left+' m'+time);
+        const later = stops.slice(index+2,index+5);
+        if (later.length) row('div','Then · '+later.map(s=>s.name).join(' → '));
+    }
+    row('small',item.inferred?'Estimated route and timing · direction inferred':'Estimated position and timing · GTFS');
+    for (const end of [stops[0],stops[stops.length-1]]) {
+        const label = document.createElement('span');
+        label.textContent = end.name;
+        L.circleMarker(path[end.vertex],{radius:6,color,weight:3,fillColor:'white',fillOpacity:1,interactive:false})
+            .bindTooltip(label,{permanent:true,direction:'top',className:'terminus'}).addTo(routeLayer);
+    }
+    row('button','Full route','action').onclick = () => {
+        campus.fitBounds(L.latLngBounds(path),{paddingTopLeft:[52,96],paddingBottomRight:[52,sheet.offsetHeight+68]});
+    };
+    if (next && next.id) row('button',next.name+' ›','action').onclick = () => selectStop(next.id);
+}
+function wait(ms) {
+    return ms<60000 ? '<1 min' : Math.ceil(ms/60000)+' min';
+}
+function upcoming(id) {
+    const now = Date.now();
+    if (now<fetched || now-fetched>=120000) return [];
+    return departures.filter(d=>d[0]===id && d[3]>=now);
+}
+function stopDetail(id) {
+    const name = stops.find(s=>s[0]===id)[1];
+    row('h3',name);
+    if (live) {
+        const incoming = estimates.filter(matches);
+        const lines = [...new Set(incoming.map(v=>v.line))];
+        row('div',incoming.length ? incoming.length+' approaching or here · '+lines.join(', ') :
+            'No matching vehicles nearby','muted');
+    }
+    for (const [,line,head,time,note] of upcoming(id).slice(0,3)) {
+        const entry = row('div',line+' → '+head+(note?' · '+note:''),'departure');
+        const minutes = document.createElement('strong');
+        minutes.textContent = wait(time-Date.now());
+        entry.append(minutes);
+    }
+    row('button','Departures ›','action').onclick = () => { location.href='planner://stop/'+id; };
+}
+function render() {
+    campus.getContainer().classList.toggle("route-selected",!!selectedVehicle);
+    routeLayer.clearLayers();
+    updateFilters();
+    sheet.replaceChildren();
+    sheet.hidden = !selectedVehicle && !selectedStop;
+    for (const [id,marker] of stopMarkers) marker.getElement().classList.toggle('chosen',id===selectedStop);
+    if (!sheet.hidden) {
+        const close = row('button','×','close');
+        close.setAttribute('aria-label','Close');
+        close.onclick = closeDetail;
+        if (selectedVehicle) vehicleDetail(selectedVehicle);
+        else stopDetail(selectedStop);
+    }
+    drawFleet();
+}
+
+// The feed has no vehicle IDs. Only continue a selection when a single
+// plausible match remains on the same route, moving forward.
+window.showVehicles = function (data, date) {
     if (attribution) campus.attributionControl.removeAttribution(attribution);
     attribution = date ? 'STIB-MIVB – Open Data – ' + date : '';
     if (attribution) campus.attributionControl.addAttribution(attribution);
-    estimates = points;
-    drawFleet();
+    live = !!data;
+    estimates = data ? data.points.map(v=>({...v,...data.routes[v.shape]})) : [];
+    if (!live) filterLine = filterDirection = '';
+    if (selectedVehicle) {
+        const prev = selectedVehicle;
+        const candidates = estimates.filter(v=>v.shape===prev.shape && v.index>=prev.index &&
+            v.index<=prev.index+1 && (v.index!==prev.index || v.left<=prev.left+15) &&
+            campus.distance(v,prev)<350);
+        selectedVehicle = candidates.length===1 ? candidates[0] : null;
+    }
+    render();
 };
-
+function updateDepartures() {
+    for (const [id,name] of stops) {
+        const next = upcoming(id)[0];
+        const label = document.createElement('div');
+        label.textContent = name;
+        if (next) {
+            const badge = document.createElement('div');
+            badge.textContent = next[1]+' · '+wait(next[3]-Date.now());
+            label.append(badge);
+        }
+        stopMarkers.get(id).setTooltipContent(label);
+    }
+    if (selectedStop) render();
+    else drawFleet();
+}
+let departureTimer;
+window.showDepartures = function (rows,time) {
+    departures = rows;
+    fetched = time;
+    clearInterval(departureTimer);
+    updateDepartures();
+    departureTimer = setInterval(()=>{
+        updateDepartures();
+        if (Date.now()-fetched>=120000) clearInterval(departureTimer);
+    },10000);
+};
 window.focusStop = function(id) {
     const stop = stops.find(entry => entry[0] === id);
-    if (stop) campus.setView([stop[2],stop[3]],17);
+    if (stop) {
+        campus.setView([stop[2],stop[3]],17);
+        selectStop(id);
+    }
 };

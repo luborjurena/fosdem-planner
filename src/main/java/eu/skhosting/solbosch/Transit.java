@@ -46,8 +46,10 @@ final class Transit {
         final Stop stop;
         final String line, destination, note;
         final Instant time;
+        final String point;
 
-        Departure(Stop stop, String line, String destination, String note, Instant time) {
+        Departure(Stop stop, String line, String destination, String note, Instant time, String point) {
+            this.point = point;
             this.stop = stop;
             this.line = line;
             this.destination = destination;
@@ -78,7 +80,7 @@ final class Transit {
                 JSONArray times = new JSONArray(record.getString("passingtimes"));
                 for (int j = 0; j < times.length(); j++) {
                     JSONObject passage = times.optJSONObject(j);
-                    if (passage != null) add(stop, record.optString("lineid"), passage);
+                    if (passage != null) add(stop, record.optString("pointid"), record.optString("lineid"), passage);
                 }
             } catch (JSONException ignored) {
                 // A missing prediction for one line must not hide the rest of the board.
@@ -87,7 +89,7 @@ final class Transit {
         departures.sort(Comparator.comparing(d -> d.time));
     }
 
-    private void add(Stop stop, String line, JSONObject passage) {
+    private void add(Stop stop, String point, String line, JSONObject passage) {
         JSONObject destination = passage.optJSONObject("destination");
         if (destination == null || line.isEmpty()) return;
         String direction = destination.optString("fr", destination.optString("nl"));
@@ -97,7 +99,7 @@ final class Transit {
         if (note.equalsIgnoreCase("Theoretical time")) note = "Scheduled";
         try {
             Instant time = OffsetDateTime.parse(passage.optString("expectedArrivalTime")).toInstant();
-            departures.add(new Departure(stop, line, direction, note, time));
+            departures.add(new Departure(stop, line, direction, note, time, point));
         } catch (DateTimeParseException ignored) {
             // Skip individual passages without a usable timestamp.
         }

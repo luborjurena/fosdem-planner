@@ -39,7 +39,7 @@ final class LiveVehicles {
     void stop() {
         liveGeneration++;
         handler.removeCallbacks(liveTick);
-        if (map != null) map.evaluateJavascript("window.showVehicles?.([])",null);
+        if (map != null) map.evaluateJavascript("window.showVehicles?.()",null);
         map = null;
     }
 
@@ -66,11 +66,12 @@ final class LiveVehicles {
                 return;
             }
             try {
-                org.json.JSONArray points = vehicles.fetch(host.getApplicationContext(), key);
+                org.json.JSONObject data = vehicles.fetch(host.getApplicationContext(), key);
+                int count = data.getJSONArray("points").length();
                 host.runOnUiThread(() -> {
                     if (generation != liveGeneration) return;
-                    live.setText(host.getString(R.string.nearby,points.length()));
-                    map.evaluateJavascript("window.showVehicles?.("+points+",'"+java.time.ZonedDateTime.now(Program.BRUSSELS).toLocalDate()+"')",null);
+                    live.setText(host.getString(R.string.nearby,count));
+                    map.evaluateJavascript("window.showVehicles?.("+data+",'"+java.time.ZonedDateTime.now(Program.BRUSSELS).toLocalDate()+"')",null);
                     handler.postDelayed(liveTick,15000);
                 });
             } catch (Vehicles.Rejected e) {
@@ -87,7 +88,7 @@ final class LiveVehicles {
         host.runOnUiThread(() -> {
             if (generation != liveGeneration) return;
             live.setText(message);
-            map.evaluateJavascript("window.showVehicles?.([])",null);
+            map.evaluateJavascript("window.showVehicles?.()",null);
             if (retry>0) handler.postDelayed(liveTick,retry);
             else prefs.edit().putBoolean("live",false).putString("liveError",message).apply();
         });
