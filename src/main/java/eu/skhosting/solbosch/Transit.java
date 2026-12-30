@@ -5,8 +5,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -15,8 +13,6 @@ import java.util.Comparator;
 import java.util.List;
 
 final class Transit {
-    private static final String FEED = "https://api-management-discovery-production.azure-api.net/api/datasets/stibmivb/rt/WaitingTimes";
-
     // STIB-MIVB Open Data, GTFS 2026-12-21. WaitingTimes uses numeric point IDs
     // without the trailing platform variant letter found in stops.txt.
     enum Stop {
@@ -105,22 +101,9 @@ final class Transit {
         }
     }
 
-    static Transit fetch() throws IOException, JSONException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(FEED).openConnection();
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(12000);
-        connection.setRequestProperty("Accept", "application/json");
-        try {
-            int code = connection.getResponseCode();
-            if (code == 429) throw new RateLimitException();
-            if (code != 200) throw new IOException("STIB HTTP " + code);
-            JSONArray results = new JSONObject(Program.read(connection.getInputStream())).getJSONArray("results");
-            if (results.length() == 0) throw new IOException("Empty STIB feed");
-            return new Transit(results, Instant.now());
-        } finally {
-            connection.disconnect();
-        }
+    static Transit parse(JSONObject response) throws IOException, JSONException {
+        JSONArray results = response.getJSONArray("results");
+        if (results.length() == 0) throw new IOException("Empty STIB feed");
+        return new Transit(results, Instant.now());
     }
-
-    static final class RateLimitException extends IOException {}
 }

@@ -22,7 +22,9 @@ final class TransitBoard extends LinearLayout {
     private LinearLayout departures;
     private ScrollView transitScroll;
     private TextView stopButton, source, showStop;
-    private final TextView destinationButton;
+    private final TextView destinationButton, favorite;
+    private String direction = "";
+    private String favoriteStop, favoriteDirection;
     private String destination = "";
     private Transit.Stop earliest;
     private volatile org.json.JSONObject evenings;
@@ -62,6 +64,12 @@ final class TransitBoard extends LinearLayout {
         this.prefs = prefs;
         this.status = status;
         stop = Transit.Stop.valueOf(prefs.getString("stop","ULB"));
+        favoriteStop = prefs.getString("favoriteStop","");
+        favoriteDirection = prefs.getString("favoriteDirection","");
+        if (!favoriteStop.isEmpty()) {
+            stop = Transit.Stop.valueOf(favoriteStop);
+            direction = favoriteDirection;
+        }
         setOrientation(VERTICAL);
         setPadding(host.dp(16), 0, host.dp(16), 0);
         setBackgroundColor(host.dark ? 0xff14111d : 0xfff7f6fb);
@@ -73,6 +81,11 @@ final class TransitBoard extends LinearLayout {
         showStop.setCompoundDrawables(host.icon(R.drawable.ic_map,host.accent,19),null,null,null);
         showStop.setCompoundDrawablePadding(host.dp(6));
         showStop.setContentDescription("Show selected stop on map");
+        favorite = host.button("☆",this::favorites);
+        favorite.setTextSize(25);
+        favorite.setContentDescription("Favorite stop and direction");
+        favorite.setMinWidth(host.dp(48));
+        stopRow.addView(favorite);
         stopRow.addView(showStop);
         addView(stopRow);
         destinationButton = host.button("Compare stops by destination  ▾",this::compare);
@@ -84,6 +97,33 @@ final class TransitBoard extends LinearLayout {
         source = host.button("", () -> host.open("https://data.belgianmobility.io/en/data.html?agency=stibmivb"));
         source.setTextSize(12);
         addView(source);
+    }
+
+    private void favorites() {
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        if (!favoriteStop.isEmpty()) {
+            labels.add("Show " + Transit.Stop.valueOf(favoriteStop).name + (favoriteDirection.isEmpty() ? "" : " → "+favoriteDirection));
+            labels.add("Remove favorite");
+        }
+        int offset = labels.size();
+        labels.add("Save " + stop.name + " · All directions");
+        java.util.Set<String> destinations = new java.util.TreeSet<>();
+        if (transit != null) for (Transit.Departure d : transit.departures)
+            if (d.stop==stop && !d.time.isBefore(Instant.now())) destinations.add(d.destination);
+        for (String head : destinations) labels.add("Save "+stop.name+" → "+head);
+        new AlertDialog.Builder(host).setTitle("Favorite stop and direction")
+                .setItems(labels.toArray(new String[0]),(dialog,index) -> {
+                    if (index >= offset) {
+                        favoriteStop = stop.name();
+                        favoriteDirection = index==offset ? "" : new java.util.ArrayList<>(destinations).get(index-offset-1);
+                    } else if (index==1) {
+                        favoriteStop = favoriteDirection = "";
+                    }
+                    prefs.edit().putString("favoriteStop",favoriteStop).putString("favoriteDirection",favoriteDirection).apply();
+                    selectStop(favoriteStop.isEmpty() ? stop : Transit.Stop.valueOf(favoriteStop));
+                    direction = favoriteDirection;
+                    renderTransit();
+                }).show();
     }
 
     private void chooseStop() {
@@ -100,12 +140,18 @@ final class TransitBoard extends LinearLayout {
 
     void selectStop(Transit.Stop selected) {
         destination = "";
+        direction = "";
         stop = selected;
         prefs.edit().putString("stop", stop.name()).apply();
         transitScroll.scrollTo(0, 0);
     }
 
     private void compare() {
+        if (!direction.isEmpty()) {
+            direction = "";
+            renderTransit();
+            return;
+        }
         java.util.TreeSet<String> choices = new java.util.TreeSet<>();
         if (transit != null) {
             Instant now = Instant.now();
@@ -135,7 +181,7 @@ final class TransitBoard extends LinearLayout {
         org.json.JSONArray rows = new org.json.JSONArray();
         for (Transit.Departure d : transit.departures) {
             rows.put(new org.json.JSONArray().put(d.stop.name()).put(d.line)
-                    .put(d.destination).put(d.time.toEpochMilli()).put(d.note));
+                    .put(d.destination).put(d.time.toEpochMilli()).put(d.note).put(d.point));
         }
         map.evaluateJavascript("window.showDepartures("+rows+","+transit.fetched.toEpochMilli()+")",null);
     }
@@ -167,15 +213,20 @@ final class TransitBoard extends LinearLayout {
         renderTransit();
         transitWorker.execute(() -> {
             try {
-                Transit next = Transit.fetch();
+                TransitUsage.record(prefs,"departures");
+                Transit next = ApiClient.departures();
                 if (evenings==null) {
                     try {
-                        evenings = new org.json.JSONObject(Program.read(host.getAssets().open("last-departures.json")));
+                        evenings = new org.json.JSONObject(TextFiles.read(host.getAssets().open("last-departures.json")));
                     } catch (IOException | org.json.JSONException ignored) { }
                 }
                 host.runOnUiThread(() -> finishTransit(next, null, REFRESH_SECONDS));
-            } catch (Transit.RateLimitException e) {
-                host.runOnUiThread(() -> finishTransit(null, "STIB request limit reached. Try again later.", 300));
+            } catch (ApiClient.HttpError e) {
+                boolean limited = e.status == 429;
+                String message = limited ? "STIB request limit reached. Try again later."
+                        : "Departure service returned HTTP " + e.status + ". Tap ↻ to retry.";
+                int delay = e.retrySeconds(limited ? 300 : 10);
+                host.runOnUiThread(() -> finishTransit(null, message, delay));
             } catch (IOException | org.json.JSONException e) {
                 host.runOnUiThread(() -> finishTransit(null, "Could not load departures. Tap ↻ to retry.", 10));
             }
@@ -200,7 +251,8 @@ final class TransitBoard extends LinearLayout {
         earliest = null;
         showStop.setVisibility(destination.isEmpty() ? VISIBLE : INVISIBLE);
         stopButton.setText(host.getString(R.string.stop_selector,destination.isEmpty() ? stop.name : "All stops"));
-        destinationButton.setText(destination.isEmpty() ? "Compare stops by destination  ▾" : "All stops → "+destination+"  ▾");
+        favorite.setText(stop.name().equals(favoriteStop) && direction.equals(favoriteDirection) && destination.isEmpty() ? "★" : "☆");
+        destinationButton.setText(!direction.isEmpty() ? direction+"   ×" : destination.isEmpty() ? "Compare stops by destination  ▾" : "All stops → "+destination+"  ▾");
         departures.removeAllViews();
         Instant now = Instant.now();
         long age = transit == null ? 0 : Duration.between(transit.fetched, now).getSeconds();
@@ -223,6 +275,7 @@ final class TransitBoard extends LinearLayout {
         for (Transit.Departure d : transit.departures) {
             if (d.time.isBefore(now)) continue;
             if (destination.isEmpty() ? d.stop!=stop : !d.destination.equals(destination)) continue;
+            if (!direction.isEmpty() && !direction.equals(d.destination)) continue;
             String group = d.stop.name()+":"+d.line+":"+d.destination;
             int order = seen.merge(group,1,Integer::sum);
             if (order>3) continue;
@@ -237,7 +290,9 @@ final class TransitBoard extends LinearLayout {
             badge.setMinHeight(host.dp(38));
             badge.setPadding(host.dp(6),0,host.dp(6),0);
             boolean tram = d.service().startsWith("Tram");
-            host.round(badge,tram ? host.accent : host.teal,10);
+            int color = android.graphics.Color.parseColor(host.lineColors.optString(d.line,tram ? "#5128A0" : "#006456"));
+            badge.setTextColor(android.graphics.Color.luminance(color) > 0.18 ? 0xff000000 : 0xffffffff);
+            host.round(badge,color,10);
             card.addView(badge);
             route.setPadding(host.dp(12),0,host.dp(6),0);
             if (destination.isEmpty()) {

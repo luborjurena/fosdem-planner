@@ -1,8 +1,7 @@
 package eu.skhosting.solbosch;
 
 import android.text.Html;
-import java.io.*;
-import java.net.*;
+import java.net.URI;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -47,30 +46,6 @@ final class Program {
         }
     }
 
-    static String read(InputStream stream) throws IOException {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"))) {
-            StringBuilder result = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                result.append(line).append('\n');
-                if (result.length() > 12000000) throw new IOException("Response too large");
-            }
-            return result.toString();
-        }
-    }
-
-    static String download(String path) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection)new URL(BASE + path).openConnection();
-        connection.setConnectTimeout(10000);
-        connection.setReadTimeout(15000);
-        try {
-            if (connection.getResponseCode() != 200) throw new IOException();
-            return read(connection.getInputStream());
-        } finally {
-            connection.disconnect();
-        }
-    }
-
     static Map<String,String> speakers(String html) {
         Map<String,String> names = new HashMap<>();
         Matcher rows = Pattern.compile("<td><a href=\"(/2027/schedule/event/[^\"]+)\">.*?</td>\\s*<td>(.*?)</td>", Pattern.DOTALL).matcher(html);
@@ -87,6 +62,7 @@ final class Program {
         for (String line : calendar.replaceAll("\n[ \t]", "").split("\n")) {
             if (line.equals("BEGIN:VEVENT")) fields.clear();
             else if (line.equals("END:VEVENT")) {
+                if ("CANCELLED".equalsIgnoreCase(fields.get("STATUS"))) continue;
                 Talk talk = new Talk(fields, speakers);
                 if (ids.add(talk.id)) talks.add(talk);
             } else {

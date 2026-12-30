@@ -9,7 +9,7 @@ import eu.skhosting.solbosch.Program.Talk;
 
 /** One recyclable row shared by Schedule and My plan. */
 final class TalkRow extends LinearLayout {
-    private final TextView start, end, room, title, speaker, track, conflict, day, live;
+    private final TextView start, end, room, title, speaker, track, conflict, day, live, walk;
     private final ImageButton save;
     private final GradientDrawable panel = new GradientDrawable();
     private final float density;
@@ -57,6 +57,8 @@ final class TalkRow extends LinearLayout {
         conflict.setCompoundDrawablePadding(dp(5));
         conflict.setPadding(0,dp(8),0,0);
         conflict.setText(R.string.overlapping_talk);
+        walk = text(body,14,true);
+        walk.setPadding(0,dp(8),0,0);
         save = new ImageButton(host);
         save.setFocusable(false);
         save.setBackgroundResource(android.R.drawable.list_selector_background);
@@ -71,6 +73,17 @@ final class TalkRow extends LinearLayout {
         if (bold) label.setTypeface(Typeface.DEFAULT_BOLD);
         parent.addView(label,new LayoutParams(-1,-2));
         return label;
+    }
+
+    void transfer(Talk from, Talk to, int metres) {
+        walk.setVisibility(metres > 0 ? VISIBLE : GONE);
+        if (metres <= 0) return;
+        long available = java.time.Duration.between(from.end,to.start).toMinutes();
+        int minutes = (int)Math.ceil(metres / 75.0) + 1;
+        boolean tight = available < minutes;
+        walk.setTextColor(tight ? host.warning : host.teal);
+        walk.setText(from.building + " → " + to.building + " · ~" + minutes + " min walk"
+                + (tight ? " · Only " + available + " min between talks" : ""));
     }
 
     void bind(Talk t, boolean newDay, boolean clash, boolean saved, ZonedDateTime now) {

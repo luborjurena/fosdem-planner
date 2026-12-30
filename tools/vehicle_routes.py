@@ -94,3 +94,6 @@ for name,data in [('vehicle-routes',dict(segments=segments,routes=routes)),('las
     out = assets/(name+'.json')
     out.write_text(json.dumps(data,separators=(',',':'),ensure_ascii=False))
     print(name,out.stat().st_size)
+
+colors = {r['route_short_name']:'#'+r['route_color'] for r in rows('routes') if len(r['route_color'])==6}
+(assets/'line-colors.json').write_text(json.dumps(colors,sort_keys=True,indent=2)+'\n')

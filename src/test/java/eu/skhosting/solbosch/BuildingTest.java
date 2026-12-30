@@ -16,7 +16,7 @@ public class BuildingTest {
     }
 
     @Test public void offlineJansonTalksAppearInBothBuildingAndTrackFilters() throws Exception {
-        String calendar = Program.read(Files.newInputStream(Paths.get("src/main/assets/program.ics")));
+        String calendar = TextFiles.read(Files.newInputStream(Paths.get("src/main/assets/program.ics")));
         List<Talk> talks = Program.parse(calendar,Collections.emptyMap());
         Agenda agenda = new Agenda();
         agenda.load(talks,Collections.emptySet());

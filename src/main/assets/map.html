@@ -24,12 +24,16 @@ body { margin:0 }
 
 .live-marker { display:grid; place-items:center; background:white; color:#251835; box-shadow:0 1px 5px #0007; font:bold 14px sans-serif; border-radius:8px; border:2px solid #392456; box-sizing:border-box }
 
-.live-marker > span { display:flex; align-items:center; gap:3px }
-.live-marker img { width:17px; height:17px }
-.heading { filter:drop-shadow(0 0 1px white) }
+.vehicle-symbol, .vehicle-symbol > span { display:grid; place-items:center }
+.vehicle-symbol img { width:21px; height:21px; background:white; border:2px solid white; border-radius:50%; box-shadow:0 1px 5px #0009 }
+.vehicle-symbol.active img { border-color:#ffdf85; outline:2px solid #281348 }
+.bearing { position:absolute; inset:0; pointer-events:none; filter:drop-shadow(0 1px 1px #0006) }
+.bearing::before, .bearing::after { content:""; position:absolute; left:50%; transform:translateX(-50%); clip-path:polygon(50% 0,100% 100%,50% 80%,0 100%) }
+.bearing::before { top:-6px; width:17px; height:12px; background:#29154b }
+.bearing::after { top:-3px; width:10px; height:7px; background:#ffbf24 }
 .live-marker.active { background:#ffdf85; border-color:#281348 }
 .stop.chosen svg { outline:4px solid #ffbd24 }
-.stop-name div { margin-top:3px; color:#34216b }
+.stop-name div div { margin-top:3px; color:#34216b }
 #filters, #sheet { position:absolute; z-index:1100; font:14px/1.35 sans-serif; color:#251835 }
 #filters { top:9px; left:54px; right:135px; display:flex; gap:4px }
 #filters select { min-width:0; flex:1; padding:0 4px; border:none; height:40px; font:bold 13px sans-serif; border-radius:11px; color:inherit; background:white; box-shadow:0 1px 5px #0004 }
@@ -48,6 +52,22 @@ body { margin:0 }
 .dark #sheet button { background:#483363; color:#f0e2ff }
 [hidden] { display:none !important }
 @media (max-width:380px) { #filters { right:125px } #filters select { font-size:12px } }
+#map .offline-toggle { padding:8px; border:0; border-radius:9px; font:bold 13px sans-serif; color:#332155; background:#fff; box-shadow:0 1px 5px #0005 }
+#map .offline-toggle.enabled { color:white; background:#00675f }
+#feed-time { position:absolute; z-index:999; right:10px; top:58px; border-radius:8px; font:600 12px sans-serif; background:#ffffffed; color:#281449; padding:5px 8px; pointer-events:none }
+.dark #feed-time { background:#271d3a; color:white }
+.live-marker { border-width:3px; height:28px }
+.live-marker.active { box-shadow:0 0 0 2px #241a39, 0 1px 5px #0007 }
+.live-marker.late::after { content:""; position:absolute; width:9px; height:9px; border-radius:50%; top:-7px; right:-6px; background:#c50030; border:2px solid white }
+#sheet .late { color:#b00035; font-weight:700 }
+.dark #sheet .late { color:#ff9bb5 }
+#sheet .early { color:#995300; font-weight:700 }
+.dark #sheet .early { color:#ffca76 }
+#sheet .ontime { color:#00715d; font-weight:700 }
+.dark #sheet .ontime { color:#77e1c0 }
+#sheet .action.tracking { background:#00675f; color:white }
+body.detail .offline-toggle { display:none }
+.leaflet-control-attribution { font-size:10px }
 </style>
 <script>
 document.documentElement.classList.toggle('dark', location.search === '?theme=dark')
@@ -56,4 +76,7 @@ document.documentElement.classList.toggle('dark', location.search === '?theme=da
 <div id="filters" hidden><select id="line" aria-label="Line"></select><select id="direction" aria-label="Direction"></select></div>
 <section id="sheet" hidden></section>
 <script src="leaflet.js"></script>
+<div id="feed-time" hidden></div>
+<script src="campus.js"></script>
+<script src="vehicle-motion.js"></script>
 <script src="map.js"></script>

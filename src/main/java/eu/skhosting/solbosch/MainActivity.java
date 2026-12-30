@@ -19,7 +19,104 @@ import java.util.concurrent.*;
 import eu.skhosting.solbosch.Program.Talk;
 
 public class MainActivity extends Activity {
-    private TextView nowButton;
+    private TextView nowButton, planTools, changeNotice;
+    org.json.JSONObject lineColors = new org.json.JSONObject();
+    private PlanOptions options;
+    private int timeFilter;
+    private org.json.JSONObject walking = new org.json.JSONObject();
+
+    RadioGroup intervalChoices(int[] values, int selection, boolean seconds) {
+        RadioGroup group = new RadioGroup(this);
+        if (seconds) group.setOrientation(LinearLayout.HORIZONTAL);
+        for (int value : values) {
+            RadioButton radio = new RadioButton(this);
+            radio.setId(View.generateViewId());
+            radio.setTag(value);
+            radio.setText(value == 0 ? "Off" : value + (seconds ? " s" : " minutes"));
+            radio.setTextColor(ink);
+            if (seconds) group.addView(radio,weight());
+            else group.addView(radio);
+            if (value == selection) group.check(radio.getId());
+        }
+        if (group.getCheckedRadioButtonId() == View.NO_ID) group.check(group.getChildAt(0).getId());
+        return group;
+    }
+
+    static int selectedInterval(RadioGroup group) {
+        return (int) group.findViewById(group.getCheckedRadioButtonId()).getTag();
+    }
+
+    private void chooseWindow() {
+        String[] labels = conferenceDay(brusselsTime())
+                ? new String[]{"All times", "Happening now", "Starting within 15 min", "Jump to current time"}
+                : new String[]{"All times", "Happening now", "Starting within 15 min"};
+        new AlertDialog.Builder(this).setTitle("Brussels time")
+                .setSingleChoiceItems(labels,timeFilter,(dialog,choice) -> {
+                    dialog.dismiss();
+                    timeFilter = choice == 3 ? 0 : choice;
+                    if (choice == 3) jumpToNow();
+                    else {
+                        if (conferenceDay(brusselsTime())) day = brusselsTime().getDayOfMonth();
+                        anchor = null;
+                        update();
+                        list.setSelection(0);
+                    }
+                }).show();
+    }
+
+    void exportPlan() {
+        Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/calendar").putExtra(Intent.EXTRA_TITLE,"FOSDEM-2027.ics");
+        try { startActivityForResult(create, 27); }
+        catch (ActivityNotFoundException e) { Toast.makeText(this,"File picker unavailable",Toast.LENGTH_LONG).show(); }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request!=27 || result!=RESULT_OK || data==null || data.getData()==null) return;
+        Uri target = data.getData();
+        worker.execute(() -> {
+            try {
+                Set<String> ids = prefs.getStringSet("saved",Collections.emptySet());
+                List<Talk> plan = new ArrayList<>();
+                for (Talk t : store.load()) if (ids.contains(t.id)) plan.add(t);
+                if (plan.isEmpty()) throw new IOException();
+                byte[] bytes = PlanCalendar.export(plan,Instant.now()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                try (OutputStream output = getContentResolver().openOutputStream(target,"wt")) {
+                    if (output == null) throw new IOException();
+                    output.write(bytes);
+                }
+                runOnUiThread(() -> Toast.makeText(this,"Exported " + plan.size() + " talks",Toast.LENGTH_SHORT).show());
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> Toast.makeText(this,"Calendar export failed",Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(code,permissions,results);
+        if (code==17 && (results.length==0 || results[0]!=android.content.pm.PackageManager.PERMISSION_GRANTED))
+            options.notificationSettings();
+    }
+
+    private void readChanges() {
+        String changes = prefs.getString("planChanges","");
+        if (changes.isEmpty()) return;
+        new AlertDialog.Builder(this).setTitle("Changes to my plan").setMessage(changes)
+                .setPositiveButton("Mark as read",(d,w) -> {
+                    if (changes.equals(prefs.getString("planChanges",""))) prefs.edit().remove("planChanges").apply();
+                    update();
+                }).setNegativeButton("Close",null).show();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (PlanAlerts.OPEN.equals(intent.getAction())) {
+            navigate(PLAN,"");
+            readChanges();
+        }
+    }
+
     private ZonedDateTime anchor;
     private long stoppedAt;
     private final ArrayList<Integer> history = new ArrayList<>();
@@ -38,8 +135,12 @@ public class MainActivity extends Activity {
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
             ZonedDateTime now = brusselsTime();
-            nowButton.setVisibility(conferenceDay(now) ? View.VISIBLE : View.GONE);
-            planNow.setVisibility(nowButton.getVisibility());
+            planNow.setVisibility(conferenceDay(now) ? View.VISIBLE : View.GONE);
+            if (tab == SCHEDULE && timeFilter != 0) {
+                if (conferenceDay(now)) day = now.getDayOfMonth();
+                update();
+            }
+            if (tab == PLAN) update();
             if (tab <= PLAN && (conferenceDay(now) || anchor != null)) adapter.notifyDataSetChanged();
             root.postDelayed(this, 60000 - System.currentTimeMillis() % 60000);
         }
@@ -238,6 +339,9 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         store = new ScheduleStore(this);
         prefs = getSharedPreferences("planner", MODE_PRIVATE);
+        try { lineColors = new org.json.JSONObject(TextFiles.read(getAssets().open("line-colors.json"))); }
+        catch (IOException | org.json.JSONException ignored) { }
+        options = new PlanOptions(this,prefs);
         saved.addAll(prefs.getStringSet("saved", Collections.emptySet()));
         root = column();
         root.setBackgroundColor(dark ? 0xff14111d : 0xfff7f6fb);
@@ -258,6 +362,9 @@ public class MainActivity extends Activity {
             else sync();
         });
         header.addView(refresh);
+        planTools = button("Options", () -> options.show(agenda.personal(false,null)));
+        planTools.setContentDescription("Reminders, change notifications and calendar export");
+        header.addView(planTools);
         header.addView(iconButton(dark ? R.drawable.ic_sun : R.drawable.ic_moon,
                 "Appearance", this::chooseTheme));
         header.addView(iconButton(R.drawable.ic_info,"About and privacy",this::about));
@@ -310,8 +417,7 @@ public class MainActivity extends Activity {
         days.setPadding(0, dp(10), 0, 0);
         days.addView(button("Sat 30 Jan", () -> selectDay(30)), weight());
         days.addView(button("Sun 31 Jan", () -> selectDay(31)), weight());
-        nowButton = button("Now", this::jumpToNow);
-        nowButton.setVisibility(View.GONE);
+        nowButton = button("Time ▾", this::chooseWindow);
         days.addView(nowButton);
         filters.addView(days);
         ((LinearLayout.LayoutParams)days.getChildAt(1).getLayoutParams()).leftMargin=dp(6);
@@ -341,6 +447,10 @@ public class MainActivity extends Activity {
         planFilters.addView(planNow);
         planNow.setVisibility(View.GONE);
         root.addView(planFilters);
+        changeNotice = button("Changes to my plan  ›", this::readChanges);
+        round(changeNotice,conflictBackground,10);
+        changeNotice.setTextColor(warning);
+        root.addView(changeNotice);
         buildings = button("Buildings & tracks  ▾", this::chooseBuilding);
         round(buildings, tint, 12);
         fleet = new LiveVehicles(this,prefs);
@@ -431,6 +541,7 @@ public class MainActivity extends Activity {
             if (state.containsKey("history")) history.addAll(state.getIntegerArrayList("history"));
             buildingDay = state.getInt("buildingDay",day);
             conflictsOnly = state.getBoolean("conflictsOnly");
+            timeFilter = state.getInt("timeFilter");
             for (int i=0;i<2;i++) {
                 visited[i]=state.getBoolean("visited"+i);
                 positions[i]=state.getInt("position"+i);
@@ -440,14 +551,21 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        if (state==null && PlanAlerts.OPEN.equals(getIntent().getAction())) tab=PLAN;
         navigate(tab, focusedBuilding);
+        if (state==null && PlanAlerts.OPEN.equals(getIntent().getAction())) readChanges();
         if (state != null && !state.getString("building", "").isEmpty()) {
             showBuilding(state.getString("building"), state.getInt("buildingDay"));
         }
         worker.execute(() -> {
             try {
                 List<Talk> initial = store.load();
-                runOnUiThread(() -> display(initial));
+                org.json.JSONObject paths = new org.json.JSONObject(TextFiles.read(getAssets().open("walks.json")));
+                runOnUiThread(() -> {
+                    walking = paths;
+                    if (!prefs.contains("planSnapshot")) PlanAlerts.update(this,initial,false);
+                    display(initial);
+                });
             } catch (Exception e) {
                 android.util.Log.e("Planner", "Loading schedule", e);
             }
@@ -467,6 +585,7 @@ public class MainActivity extends Activity {
             if (anchors[i]!=null) state.putLong("anchor"+i,anchors[i].toInstant().toEpochMilli());
         }
         state.putInt("day", day);
+        state.putInt("timeFilter",timeFilter);
         state.putString("track", track);
         state.putString("room", room);
         state.putString("query", search.getText().toString());
@@ -492,13 +611,17 @@ public class MainActivity extends Activity {
     private void sync() {
         if (syncing) return;
         syncing = true;
-        if (tab <= PLAN) status.setText(R.string.updating_schedule);
+        if (tab <= PLAN) {
+            status.setText(R.string.updating_schedule);
+            if (talks.isEmpty()) update();
+        }
         worker.execute(() -> {
             try {
                 List<Talk> fresh = store.refresh();
                 runOnUiThread(() -> {
                     syncing = false;
                     offline = false;
+                    PlanAlerts.update(this,fresh,true);
                     display(fresh);
                 });
             } catch (Exception e) {
@@ -513,6 +636,7 @@ public class MainActivity extends Activity {
 
     private void selectDay(int value) {
         anchor = null;
+        timeFilter = 0;
         day = value;
         update();
         list.setSelection(0);
@@ -647,6 +771,8 @@ public class MainActivity extends Activity {
     private void update() {
         if (Build.VERSION.SDK_INT >= 33 && (backCallback != null) != canGoBack()) updateBackHandler();
         buildings.setEnabled(!talks.isEmpty());
+        planTools.setVisibility(tab==PLAN ? View.VISIBLE : View.GONE);
+        changeNotice.setVisibility(tab<=PLAN && prefs.contains("planChanges") ? View.VISIBLE : View.GONE);
         if (tab > PLAN) {
             list.setVisibility(View.GONE);
             list.getEmptyView().setVisibility(View.GONE);
@@ -659,13 +785,19 @@ public class MainActivity extends Activity {
         if (!talks.isEmpty() && agenda.conflictCount()==0) conflictsOnly=false;
         visible = tab==PLAN ? agenda.personal(conflictsOnly,anchor)
                 : agenda.schedule(day,track,room,search.getText().toString(),anchor);
+        nowButton.setText(timeFilter == 1 ? "Live ▾" : timeFilter == 2 ? "≤15 min ▾" : "Time ▾");
+        selected(nowButton,timeFilter!=0);
+        if (tab==SCHEDULE && timeFilter!=0) {
+            ZonedDateTime now = brusselsTime();
+            visible.removeIf(t -> !Agenda.inWindow(t,now,timeFilter));
+        }
         if (!syncing) {
             String summary = tab==PLAN
                     ? getString(R.string.saved_summary,agenda.savedCount(),agenda.conflictCount())
                     : getResources().getQuantityString(R.plurals.talk_summary,visible.size(),visible.size());
             status.setText(offline ? getString(R.string.offline_summary,summary) : summary);
         }
-        styleDays(days,day);
+        styleDays(days,timeFilter==0 ? day : 0);
         boolean filtering = tab==SCHEDULE && (!track.isEmpty() || search.length()>0);
         int other = filtering ? agenda.schedule(day==30 ? 31 : 30,track,room,
                 search.getText().toString(),null).size() : 0;
@@ -683,7 +815,10 @@ public class MainActivity extends Activity {
         selected(allPlan,!conflictsOnly);
         selected(clashes,conflictsOnly);
         emptyTitle.setText(talks.isEmpty() ? (syncing ? "Loading schedule…" : "Schedule unavailable")
-                : tab==PLAN ? "Your plan is empty" : "No talks match these filters");
+                : tab==PLAN ? "Your plan is empty"
+                : timeFilter==1 ? "No matching talks in progress"
+                : timeFilter==2 ? "No matching talks starting in the next 15 minutes"
+                : "No talks match these filters");
         emptyAction.setVisibility(talks.isEmpty() && syncing ? View.GONE : View.VISIBLE);
         emptyAction.setText(talks.isEmpty() ? "Try again" : tab==PLAN ? "Browse schedule" : "Clear filters");
         adapter.notifyDataSetChanged();
@@ -692,6 +827,8 @@ public class MainActivity extends Activity {
     private void persistPlan() {
         prefs.edit().putStringSet("saved",new HashSet<>(saved)).apply();
         agenda.rebuildPlan(saved);
+        PlanAlerts.update(this,talks,false);
+        PlanAlerts.configure(this);
         update();
     }
 
@@ -717,6 +854,9 @@ public class MainActivity extends Activity {
             TalkRow row = old instanceof TalkRow ? (TalkRow)old : new TalkRow(MainActivity.this);
             boolean newDay = tab==PLAN && (i==0 || !getItem(i-1).start.toLocalDate().equals(t.start.toLocalDate()));
             row.bind(t,newDay,agenda.conflicts(t),saved.contains(t.id),brusselsTime());
+            Talk from = tab == PLAN ? agenda.previous(t) : null;
+            org.json.JSONObject distances = from == null ? null : walking.optJSONObject(from.building);
+            row.transfer(from,t,distances == null ? 0 : distances.optInt(t.building));
             return row;
         }
     };
@@ -796,16 +936,16 @@ public class MainActivity extends Activity {
     }
     private void about() {
         new AlertDialog.Builder(this).setTitle("FOSDEM 2027 Planner")
-                .setMessage("Unofficial planner by skHosting.eu\n\nSchedule, speaker names and campus outlines from fosdem.org · CC BY 4.0. Adapted for this app.\n\nMap © OpenStreetMap contributors · Leaflet 1.9.4\n\nStops and estimated arrivals adapted from STIB-MIVB Open Data · CC BY 4.0."
+                .setMessage("Unofficial planner by skHosting.eu\n\nSchedule, speaker names and campus outlines from fosdem.org · CC BY 4.0. Adapted for this app.\n\nMap and walking estimates © OpenStreetMap contributors · ODbL 1.0 · Leaflet 1.9.4. Walking times are approximate and exclude indoor routes.\n\nStops and estimated arrivals adapted from STIB-MIVB Open Data · CC BY 4.0."
                         + "\n\nDepartures use the public Belgian Mobility API without an API key. "
                         + "The provider lists limits of 10 requests per minute and 100 per day. "
                         + "If a limit is reached, departure updates may be temporarily unavailable. "
-                        + "Switching stops uses the same data and sends no extra requests.\n\nLive vehicles use your own key and separate account quota. Positions are estimates based on STIB-MIVB routes (21 Dec 2026). B and T symbols by STIB-MIVB via Wikimedia Commons.")
+                        + "Switching stops uses the same data and sends no extra requests.\n\nLive vehicles use your own MobilityTwin Brussels token (recommended) or Belgian Mobility key. Choose a 20, 30 or 60 second interval. MobilityTwin also reports delays when available. Positions are estimates based on STIB-MIVB routes (21 Dec 2026). B and T symbols by STIB-MIVB via Wikimedia Commons.")
                 .setPositiveButton("Privacy policy",(d,w) -> open("https://gist.github.com/luborjurena/487eb330a1dbc2a05172f37e9c1bd3c6"))
                 .setNeutralButton("Sources",(d,w) -> open(Program.BASE+"events/"))
                 .setNegativeButton("Leaflet license",(d,w) -> {
                     try {
-                        new AlertDialog.Builder(this).setMessage(Program.read(getAssets().open("leaflet-license")))
+                        new AlertDialog.Builder(this).setMessage(TextFiles.read(getAssets().open("leaflet-license")))
                                 .setPositiveButton("Close",null).show();
                     } catch (IOException ignored) {}
                 }).show();
@@ -901,6 +1041,7 @@ public class MainActivity extends Activity {
                 item.addView(label("›", 24, accent, true));
                 item.setOnClickListener(v -> {
                     buildingDialog.dismiss();
+                    timeFilter = 0;
                     day = buildingDay;
                     room = location;
                     track = name;
@@ -950,11 +1091,12 @@ public class MainActivity extends Activity {
         map.getSettings().setJavaScriptEnabled(true);
         map.getSettings().setAllowFileAccess(false);
         map.getSettings().setAllowContentAccess(false);
-        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.6 (support@skhosting.eu)");
+        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.7 (support@skhosting.eu)");
         map.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 if (map != view) return;
                 mapReady = true;
+                view.evaluateJavascript("window.lineColors="+lineColors,null);
                 focusStop();
                 if (tab == MAP) startVehicles();
             }
@@ -995,7 +1137,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean canGoBack() {
-        return tab != SCHEDULE || !track.isEmpty() || search.length()>0;
+        return tab != SCHEDULE || timeFilter!=0 || !track.isEmpty() || search.length()>0;
     }
 
     private void goBack() {

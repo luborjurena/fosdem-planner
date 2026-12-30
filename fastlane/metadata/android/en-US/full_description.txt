@@ -2,10 +2,12 @@ Build your own schedule for FOSDEM 2027 in Brussels on 30 and 31 January.
 
 Search by talk, speaker, track or room. Tap the bookmark to add a session to My plan. Use Overlaps to compare conflicting sessions and Undo to restore a removed talk. When two talks overlap, both are highlighted so you can choose between them. Open a talk to see its description, other sessions at the same time and the building on the campus map.
 
-Tap All stops on the map to find nearby buses and trams. Tap refresh for the next departures at nearby stops. Select a stop for STIB-MIVB arrival estimates and scheduled times. In Transit, compare departures across stops by destination and tap Map to locate the earliest departure. Transit requires internet access.
+Filter talks by what is on now or starting in the next 15 minutes. Check walking time estimates between buildings, export your plan as an ICS calendar, set reminders and get notifications of room changes, rescheduling or cancellations.
 
-With a personal Belgian Mobility VehiclePositions API key, you can also see estimated bus and tram positions near campus. Filter by line or direction, tap a stop to see approaching vehicles or tap a vehicle to see its route, next stop and estimated distance. Vehicle positions refresh every 15 seconds while the map is open.
+Tap All stops on the map to find nearby buses and trams. Tap refresh for the next departures at nearby stops. Select a stop for STIB-MIVB arrival estimates and scheduled times. In Transit, compare departures across stops by destination and tap Map to locate the earliest departure. Star a stop and direction for quick access. Live departures require internet access.
 
-The schedule is available offline and refreshes from fosdem.org when you open the app online. The interactive map uses OpenStreetMap tiles and needs an internet connection. Your saved talks stay on your device.
+With a MobilityTwin Brussels token (recommended) or a personal Belgian Mobility key, you can also see estimated bus and tram positions near campus. Filter by line or direction, tap a stop to see approaching vehicles or tap a vehicle to see its route, next stop and estimated distance. Follow a vehicle on the map and choose an update interval of 20, 30 or 60 seconds. The map shows the latest reported position between updates. MobilityTwin also shows delays at the last stop when available.
+
+The schedule is available offline and refreshes from fosdem.org when you open the app online. The campus map works offline and adds OpenStreetMap tiles when online. Your saved talks stay on your device.
 
 FOSDEM 2027 Planner is an independent, unofficial app by skHosting.eu. Schedule and campus outlines adapted from fosdem.org under CC BY 4.0. Map © OpenStreetMap contributors.

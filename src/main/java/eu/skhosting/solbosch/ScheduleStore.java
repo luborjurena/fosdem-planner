@@ -18,12 +18,12 @@ final class ScheduleStore {
     }
 
     List<Program.Talk> load() throws IOException {
-        for (String line : Program.read(context.getAssets().open("speakers.tsv")).split("\n")) {
+        for (String line : TextFiles.read(context.getAssets().open("speakers.tsv")).split("\n")) {
             String[] pair = line.split("\t", 2);
             if (pair.length == 2) speakers.put(pair[0], pair[1]);
         }
         try {
-            JSONObject data = new JSONObject(Program.read(cache.openRead()));
+            JSONObject data = new JSONObject(TextFiles.read(cache.openRead()));
             JSONObject names = data.getJSONObject("speakers");
             for (Iterator<String> it = names.keys(); it.hasNext();) {
                 String path = it.next();
@@ -35,16 +35,16 @@ final class ScheduleStore {
         }
         try {
             AtomicFile legacy = new AtomicFile(new File(context.getFilesDir(), "program.ics"));
-            return Program.parse(Program.read(legacy.openRead()), speakers);
+            return Program.parse(TextFiles.read(legacy.openRead()), speakers);
         } catch (IOException | RuntimeException ignored) {
-            return Program.parse(Program.read(context.getAssets().open("program.ics")), speakers);
+            return Program.parse(TextFiles.read(context.getAssets().open("program.ics")), speakers);
         }
     }
 
     List<Program.Talk> refresh() throws IOException, JSONException {
-        String calendar = Program.download("ical");
+        String calendar = ApiClient.schedule("ical");
         try {
-            speakers.putAll(Program.speakers(Program.download("events/")));
+            speakers.putAll(Program.speakers(ApiClient.schedule("events/")));
         } catch (IOException ignored) {
             // A missing speaker page should not prevent room and time updates.
         }

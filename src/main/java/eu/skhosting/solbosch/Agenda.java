@@ -12,6 +12,16 @@ final class Agenda {
     private final Map<Talk,String> index = new HashMap<>();
     private final List<Talk> plan = new ArrayList<>();
     private final Set<String> conflicts = new HashSet<>();
+    private final Map<String,Talk> previous = new HashMap<>();
+
+    static boolean inWindow(Talk talk, ZonedDateTime now, int filter) {
+        if (filter == 1) return !talk.start.isAfter(now) && talk.end.isAfter(now);
+        if (filter == 2) return talk.start.isAfter(now) && !talk.start.isAfter(now.plusMinutes(15));
+        return true;
+    }
+
+    Talk previous(Talk talk) { return previous.get(talk.id); }
+
     private List<Talk> schedule = Collections.emptyList();
 
     static String normalize(String text) {
@@ -29,10 +39,14 @@ final class Agenda {
     void rebuildPlan(Set<String> saved) {
         plan.clear();
         conflicts.clear();
+        previous.clear();
         Talk latestEnd = null;
         for (Talk talk : schedule) {
             if (!saved.contains(talk.id)) continue;
             plan.add(talk);
+            if (latestEnd != null && !latestEnd.end.isAfter(talk.start)
+                    && latestEnd.start.toLocalDate().equals(talk.start.toLocalDate())
+                    && !latestEnd.building.equals(talk.building)) previous.put(talk.id,latestEnd);
             // Any other active interval has already overlapped the longest one.
             if (latestEnd != null && latestEnd.overlaps(talk)) {
                 conflicts.add(latestEnd.id);
