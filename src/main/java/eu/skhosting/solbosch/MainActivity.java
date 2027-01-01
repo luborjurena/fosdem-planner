@@ -7,11 +7,14 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.location.Location;
 import android.os.*;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.*;
 import android.widget.*;
+import org.json.JSONException;
+import org.json.JSONObject;
 import java.io.*;
 import java.util.*;
 import java.time.*;
@@ -20,10 +23,16 @@ import eu.skhosting.solbosch.Program.Talk;
 
 public class MainActivity extends Activity {
     private TextView nowButton, planTools, changeNotice;
-    org.json.JSONObject lineColors = new org.json.JSONObject();
+    JSONObject lineColors = new JSONObject();
     private PlanOptions options;
+    private AppSettings settings;
+    private CampusLocation campusLocation;
+    private TextView buildingWalk;
+    private JSONObject walkingTimes = new JSONObject();
+    private ArrayAdapter<String> buildingPicker;
+    private int positionRevision;
     private int timeFilter;
-    private org.json.JSONObject walking = new org.json.JSONObject();
+    private JSONObject walking = new JSONObject();
 
     RadioGroup intervalChoices(int[] values, int selection, boolean seconds) {
         RadioGroup group = new RadioGroup(this);
@@ -95,6 +104,7 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
+        if (code == CampusLocation.REQUEST && !campusLocation.permissionResult()) settings.locationDenied();
         if (code==17 && (results.length==0 || results[0]!=android.content.pm.PackageManager.PERMISSION_GRANTED))
             options.notificationSettings();
     }
@@ -173,7 +183,7 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         foreground = true;
-        if (tab == MAP) startVehicles();
+        startMap();
         clockTick.run();
         if (tab == TRANSIT) board.start();
         if (stoppedAt != 0 && SystemClock.elapsedRealtime() - stoppedAt >= 300000) {
@@ -184,7 +194,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         foreground = false;
-        fleet.stop();
+        stopMap();
         root.removeCallbacks(clockTick);
         board.stopUpdates();
         stoppedAt = SystemClock.elapsedRealtime();
@@ -339,8 +349,10 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         store = new ScheduleStore(this);
         prefs = getSharedPreferences("planner", MODE_PRIVATE);
-        try { lineColors = new org.json.JSONObject(TextFiles.read(getAssets().open("line-colors.json"))); }
-        catch (IOException | org.json.JSONException ignored) { }
+        try { lineColors = new JSONObject(TextFiles.read(getAssets().open("line-colors.json"))); }
+        catch (IOException | JSONException ignored) { }
+        campusLocation = new CampusLocation(this, prefs, this::showPosition);
+        settings = new AppSettings(this, campusLocation);
         options = new PlanOptions(this,prefs);
         saved.addAll(prefs.getStringSet("saved", Collections.emptySet()));
         root = column();
@@ -367,7 +379,7 @@ public class MainActivity extends Activity {
         header.addView(planTools);
         header.addView(iconButton(dark ? R.drawable.ic_sun : R.drawable.ic_moon,
                 "Appearance", this::chooseTheme));
-        header.addView(iconButton(R.drawable.ic_info,"About and privacy",this::about));
+        header.addView(iconButton(R.drawable.ic_info, getString(R.string.settings_info), settings::show));
         root.addView(header);
         filters = column();
         filters.setPadding(dp(16), 0, dp(16), dp(6));
@@ -560,7 +572,7 @@ public class MainActivity extends Activity {
         worker.execute(() -> {
             try {
                 List<Talk> initial = store.load();
-                org.json.JSONObject paths = new org.json.JSONObject(TextFiles.read(getAssets().open("walks.json")));
+                JSONObject paths = new JSONObject(TextFiles.read(getAssets().open("walks.json")));
                 runOnUiThread(() -> {
                     walking = paths;
                     if (!prefs.contains("planSnapshot")) PlanAlerts.update(this,initial,false);
@@ -726,9 +738,9 @@ public class MainActivity extends Activity {
         }
         initialized = true;
         tab = index;
+        if (map != null && (tab != MAP || !building.isEmpty())) stopMap();
         anchor = tab <= PLAN && visited[tab] ? anchors[tab] : null;
         if (tab == MAP && (!building.isEmpty() || map == null)) focusedBuilding = building;
-        if (tab != MAP) fleet.stop();
         mapControls.setVisibility(tab == MAP ? View.VISIBLE : View.GONE);
         root.requestFocus();
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
@@ -758,7 +770,7 @@ public class MainActivity extends Activity {
         }
         update();
         if (tab == MAP && map == null) showMap(focusedBuilding);
-        else if (tab == MAP) { startVehicles(); focusStop(); }
+        else if (tab == MAP) startMap();
         if (tab <= PLAN) {
             if (visited[tab]) list.setSelectionFromTop(positions[tab], offsets[tab]);
             else {
@@ -855,7 +867,7 @@ public class MainActivity extends Activity {
             boolean newDay = tab==PLAN && (i==0 || !getItem(i-1).start.toLocalDate().equals(t.start.toLocalDate()));
             row.bind(t,newDay,agenda.conflicts(t),saved.contains(t.id),brusselsTime());
             Talk from = tab == PLAN ? agenda.previous(t) : null;
-            org.json.JSONObject distances = from == null ? null : walking.optJSONObject(from.building);
+            JSONObject distances = from == null ? null : walking.optJSONObject(from.building);
             row.transfer(from,t,distances == null ? 0 : distances.optInt(t.building));
             return row;
         }
@@ -934,22 +946,7 @@ public class MainActivity extends Activity {
         try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }
         catch (ActivityNotFoundException e) { Toast.makeText(this,url,Toast.LENGTH_LONG).show(); }
     }
-    private void about() {
-        new AlertDialog.Builder(this).setTitle("FOSDEM 2027 Planner")
-                .setMessage("Unofficial planner by skHosting.eu\n\nSchedule, speaker names and campus outlines from fosdem.org · CC BY 4.0. Adapted for this app.\n\nMap and walking estimates © OpenStreetMap contributors · ODbL 1.0 · Leaflet 1.9.4. Walking times are approximate and exclude indoor routes.\n\nStops and estimated arrivals adapted from STIB-MIVB Open Data · CC BY 4.0."
-                        + "\n\nDepartures use the public Belgian Mobility API without an API key. "
-                        + "The provider lists limits of 10 requests per minute and 100 per day. "
-                        + "If a limit is reached, departure updates may be temporarily unavailable. "
-                        + "Switching stops uses the same data and sends no extra requests.\n\nLive vehicles use your own MobilityTwin Brussels token (recommended) or Belgian Mobility key. Choose a 20, 30 or 60 second interval. MobilityTwin also reports delays when available. Positions are estimates based on STIB-MIVB routes (21 Dec 2026). B and T symbols by STIB-MIVB via Wikimedia Commons.")
-                .setPositiveButton("Privacy policy",(d,w) -> open("https://gist.github.com/luborjurena/487eb330a1dbc2a05172f37e9c1bd3c6"))
-                .setNeutralButton("Sources",(d,w) -> open(Program.BASE+"events/"))
-                .setNegativeButton("Leaflet license",(d,w) -> {
-                    try {
-                        new AlertDialog.Builder(this).setMessage(TextFiles.read(getAssets().open("leaflet-license")))
-                                .setPositiveButton("Close",null).show();
-                    } catch (IOException ignored) {}
-                }).show();
-    }
+
     private void styleDays(LinearLayout buttons, int date) {
         for (int i=0;i<2;i++) {
             TextView item = (TextView)buttons.getChildAt(i);
@@ -962,15 +959,36 @@ public class MainActivity extends Activity {
         buildingDay = talk.start.getDayOfMonth();
     }
 
+    private void updateWalkingTimes(JSONObject times) {
+        walkingTimes = times;
+        if (buildingPicker != null) buildingPicker.notifyDataSetChanged();
+        updateBuildingWalk();
+    }
+
+    private void updateBuildingWalk() {
+        if (buildingWalk == null) return;
+        String summary = walkingTimes.optString(openBuilding);
+        buildingWalk.setVisibility(summary.isEmpty() ? View.GONE : View.VISIBLE);
+        buildingWalk.setText(summary.isEmpty() ? "" : getString(R.string.walk_from_here, summary));
+    }
+
     private void chooseBuilding() {
         Set<String> names = new TreeSet<>();
         for (Talk talk : talks) names.add(talk.building);
-        String[] options = names.toArray(new String[0]);
-        String[] labels = options.clone();
-        for (int i=0; i<labels.length; i++) if (labels[i].equals("J")) labels[i]="J · Janson";
+        buildingPicker = new ArrayAdapter<String>(this, android.R.layout.select_dialog_item, new ArrayList<>(names)) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                TextView row = (TextView) super.getView(position, recycled, parent);
+                String name = getItem(position);
+                String title = "J".equals(name) ? "J · Janson" : name;
+                String summary = walkingTimes.optString(name);
+                row.setText(summary.isEmpty() ? title : getString(R.string.building_with_walk, title, summary));
+                row.setTextSize(16);
+                return row;
+            }
+        };
         new AlertDialog.Builder(this).setTitle("Buildings with talks")
-                .setItems(labels, (dialog, index) -> showBuilding(options[index], buildingDay))
-                .show();
+                .setAdapter(buildingPicker, (dialog, index) -> showBuilding(buildingPicker.getItem(index), buildingDay))
+                .setOnDismissListener(dialog -> buildingPicker = null).show();
     }
 
     private void showBuilding(String name, int date) {
@@ -979,6 +997,10 @@ public class MainActivity extends Activity {
         buildingDay = date;
         LinearLayout panel = column();
         panel.setPadding(dp(18), dp(12), dp(18), 0);
+        buildingWalk = label("",15,teal,true);
+        buildingWalk.setPadding(0,0,0,dp(10));
+        panel.addView(buildingWalk);
+        updateBuildingWalk();
         LinearLayout dates = row();
         for (int dateIndex : new int[]{30, 31}) {
             dates.addView(button(dateIndex == 30 ? "Sat 30 Jan" : "Sun 31 Jan", () -> {
@@ -997,12 +1019,16 @@ public class MainActivity extends Activity {
                 .setOnDismissListener(dialog -> {
                     openBuilding = "";
                     buildingDates = null;
+                    buildingWalk = null;
                     roomRows = null;
                     buildingDialog = null;
                 }).create();
+        buildingDialog.setButton(AlertDialog.BUTTON_NEUTRAL, getString(R.string.show_entrances),
+                (dialog, which) -> map.evaluateJavascript("window.showEntrances(" + JSONObject.quote(name) + ")", null));
         buildingDates = dates;
         renderRooms();
         buildingDialog.show();
+        buildingDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(mapReady);
     }
 
 
@@ -1073,15 +1099,42 @@ public class MainActivity extends Activity {
         if (tab == MAP && mapReady) board.shareWith(map);
     }
 
-    private void startVehicles() {
+    private void startMap() {
+        if (!foreground || tab != MAP || !mapReady) return;
+        focusStop();
+        campusLocation.setVisible(true);
         shareDepartures();
-        if (foreground && tab == MAP && mapReady) fleet.start(map);
+        fleet.start(map);
+    }
+
+    private void stopMap() {
+        campusLocation.setVisible(false);
+        fleet.stop();
+    }
+
+    private void showPosition(Location fix, String status, boolean centre) {
+        int revision = ++positionRevision;
+        if (fix == null) updateWalkingTimes(new JSONObject());
+        if (!mapReady) return;
+
+        String point = fix == null ? "null" : "{lat:" + fix.getLatitude() + ",lng:" + fix.getLongitude()
+                + ",accuracy:" + Math.max(1, Math.round(fix.getAccuracy())) + "}";
+        String command = "window.showPosition(" + point + "," + JSONObject.quote(status) + "," + centre + ")";
+        map.evaluateJavascript(command, value -> {
+            // Callbacks from an older fix or a closed map must not restore stale estimates.
+            if (revision != positionRevision || fix == null) return;
+            try {
+                updateWalkingTimes(new JSONObject(value == null ? "{}" : value));
+            } catch (JSONException ignored) {
+                updateWalkingTimes(new JSONObject());
+            }
+        });
     }
 
     private void focusStop() {
         if (tab != MAP || !mapReady || pendingStop.isEmpty()) return;
         focusedBuilding = "";
-        map.evaluateJavascript("window.focusStop(" + org.json.JSONObject.quote(pendingStop) + ")",null);
+        map.evaluateJavascript("window.focusStop(" + JSONObject.quote(pendingStop) + ")",null);
         pendingStop = "";
     }
 
@@ -1091,18 +1144,21 @@ public class MainActivity extends Activity {
         map.getSettings().setJavaScriptEnabled(true);
         map.getSettings().setAllowFileAccess(false);
         map.getSettings().setAllowContentAccess(false);
-        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.7 (support@skhosting.eu)");
+        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.8 (support@skhosting.eu)");
         map.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 if (map != view) return;
                 mapReady = true;
                 view.evaluateJavascript("window.lineColors="+lineColors,null);
-                focusStop();
-                if (tab == MAP) startVehicles();
+                if (buildingDialog != null) buildingDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                startMap();
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if ("planner".equals(uri.getScheme()) && "building".equals(uri.getHost())
+                if ("planner".equals(uri.getScheme()) && "location".equals(uri.getHost())
+                        && request.hasGesture() && tab == MAP) {
+                    campusLocation.locate();
+                } else if ("planner".equals(uri.getScheme()) && "building".equals(uri.getHost())
                         && uri.getPathSegments().size() == 1) {
                     showBuilding(uri.getLastPathSegment(), buildingDay);
                 } else if ("planner".equals(uri.getScheme()) && "stop".equals(uri.getHost())

@@ -1,0 +1,1 @@
+Show your location on the campus map and see estimated walking times to buildings, stops and Buyl platforms. Find building entrances on the map. Location is optional and walking times are calculated on your device. Settings now includes links to the source code and issue tracker.

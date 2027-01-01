@@ -17,4 +17,18 @@
     <string name="connecting">Live · Connecting…</string>
     <string name="nearby">● Live · %1$d nearby</string>
     <string name="checking_departures">Checking departures…</string>
+    <string name="settings_info">Settings &amp; info</string>
+    <string name="show_location">Show my location on the map</string>
+    <string name="location_help">Only while the map is open. Walking times are calculated on this device at 75 m/min, plus one minute to enter a building. Precise location works best.</string>
+    <string name="location_waiting">Waiting for location…</string>
+    <string name="location_permission_required">Location permission required</string>
+    <string name="location_unavailable">Location unavailable · Tap target</string>
+    <string name="location_off">Location is off</string>
+    <string name="location_denied">Allow location access in Android settings to see walking times from your position.</string>
+    <string name="source_code">Source code ↗</string>
+    <string name="report_issue">Report an issue ↗</string>
+    <string name="about_sources">About, data sources and privacy</string>
+    <string name="show_entrances">Show entrances</string>
+    <string name="building_with_walk">%1$s   %2$s</string>
+    <string name="walk_from_here">From here · %1$s</string>
 </resources>
