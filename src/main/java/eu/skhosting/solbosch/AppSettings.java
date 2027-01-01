@@ -53,7 +53,7 @@ final class AppSettings {
 
     private void about() {
         new AlertDialog.Builder(host).setTitle("FOSDEM 2027 Planner")
-                .setMessage("Unofficial planner by skHosting.eu\n\nSchedule, speaker names and campus outlines from fosdem.org · CC BY 4.0. Adapted for this app.\n\nMap and walking estimates © OpenStreetMap contributors · ODbL 1.0 · Leaflet 1.9.4. Walking times are approximate and exclude indoor routes.\n\nStops and estimated arrivals adapted from STIB-MIVB Open Data · CC BY 4.0."
+                .setMessage("Unofficial planner by skHosting.eu\n\nSchedule, speaker names and campus outlines from fosdem.org · CC BY 4.0. Adapted for this app.\n\nMap and walking estimates © OpenStreetMap contributors · ODbL 1.0 · Leaflet 1.9.4. Entrance locations for H1 and H2 from ULB Solbosch. Walking times are approximate and exclude indoor routes.\n\nStops and estimated arrivals adapted from STIB-MIVB Open Data · CC BY 4.0."
                         + "\n\nDepartures use the public Belgian Mobility API without an API key. "
                         + "The provider lists limits of 10 requests per minute and 100 per day. "
                         + "If a limit is reached, departure updates may be temporarily unavailable. "

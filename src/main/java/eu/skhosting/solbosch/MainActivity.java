@@ -1000,6 +1000,11 @@ public class MainActivity extends Activity {
         buildingWalk = label("",15,teal,true);
         buildingWalk.setPadding(0,0,0,dp(10));
         panel.addView(buildingWalk);
+        if ("H".equals(name)) {
+            TextView entrances = label(getString(R.string.h_entrances), 14, muted, false);
+            entrances.setPadding(0, 0, 0, dp(10));
+            panel.addView(entrances);
+        }
         updateBuildingWalk();
         LinearLayout dates = row();
         for (int dateIndex : new int[]{30, 31}) {
@@ -1049,7 +1054,11 @@ public class MainActivity extends Activity {
             roomRows.addView(empty);
         }
         rooms.forEach((location, tracks) -> {
-            TextView heading = label(location, 15, accent, true);
+            String headingText = location;
+            if ("H".equals(openBuilding) && location.matches("H[.][12][0-9]{3}.*")) {
+                headingText += " · Level " + location.charAt(2);
+            }
+            TextView heading = label(headingText, 15, accent, true);
             heading.setPadding(dp(4), dp(16), 0, dp(5));
             roomRows.addView(heading);
             tracks.forEach((name, sessions) -> {
@@ -1144,7 +1153,7 @@ public class MainActivity extends Activity {
         map.getSettings().setJavaScriptEnabled(true);
         map.getSettings().setAllowFileAccess(false);
         map.getSettings().setAllowContentAccess(false);
-        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.8 (support@skhosting.eu)");
+        map.getSettings().setUserAgentString("FOSDEM2027Planner/1.9 (support@skhosting.eu)");
         map.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 if (map != view) return;

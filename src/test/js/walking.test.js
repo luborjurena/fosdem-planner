@@ -54,3 +54,18 @@ test('building estimates include one extra minute for entry', () => {
     assert.equal(walking.summary(150, false), '~2 min walk · 150 m');
     assert.equal(walking.summary(0, false), '~1 min walk · <10 m');
 });
+
+test('building H uses both ULB doors on Avenue Paul Héger for walking estimates', () => {
+    const doors = network.entrances.filter(door => door.building === 'H');
+    assert.equal(doors.length, 3);
+    const lower = doors.filter(d => d.level === '1');
+    assert.deepEqual(Array.from(lower, d => d.ref).sort(), ['H1', 'H2']);
+    assert.ok(doors.some(d => d.side.includes('Janson') && d.level == null));
+    for (const [lat, lng] of [[50.812592, 4.379865], [50.812850, 4.380804]]) {
+        assert.ok(walking.distances({lat, lng, accuracy:5}, network).H <= 12);
+    }
+    const matrix = JSON.parse(fs.readFileSync(__dirname + '/../../main/assets/walks.json', 'utf8'));
+    assert.ok(matrix.AW.H < 100 && matrix.F.H < 110);
+    assert.ok(matrix.J.H < 10); // The upper entrance still connects to Janson.
+    for (const [id, metres] of Object.entries(matrix.H)) assert.equal(matrix[id].H, metres);
+});

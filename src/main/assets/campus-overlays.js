@@ -74,14 +74,14 @@ function entrancePopup(door, title) {
     heading.textContent = title;
     info.append(heading);
     const access = {yes:'Wheelchair accessible', limited:'Limited wheelchair access', no:'No wheelchair access'};
-    const details = [door.level != null ? 'Level ' + door.level : '', access[door.wheelchair]];
+    const details = [door.side, door.level != null ? 'Level ' + door.level : '', access[door.wheelchair]];
     for (const text of details.filter(Boolean)) {
         const line = document.createElement('div');
         line.textContent = text;
         info.append(line);
     }
     const source = document.createElement('small');
-    source.textContent = 'OpenStreetMap · Opening during FOSDEM unconfirmed';
+    source.textContent = (door.source || 'OpenStreetMap') + ' · Opening during FOSDEM unconfirmed';
     info.append(source);
     return info;
 }
@@ -90,10 +90,10 @@ function entranceMarker(door) {
     const title = door.ref + (door.main ? ' · Main entrance' : ' · Entrance');
     const symbol = document.createElement('span');
     symbol.innerHTML = '<svg width="14" height="16" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 6V2h9v14H5v-4M0 9h10M7 6l3 3-3 3"/></svg>';
-    const showRef = door.building === 'U';
+    const showRef = door.building === 'U' || door.building === 'H';
     if (showRef) symbol.append(door.ref);
     const icon = L.divIcon({className:door.main ? 'entrance main' : 'entrance',
-        html:symbol, iconSize:[showRef ? 44 : 30, 30]});
+        html:symbol, iconSize:[showRef ? 48 : 30, 30]});
     return L.marker(door.position, {icon, title, zIndexOffset:300})
         .bindPopup(entrancePopup(door, title), {
             maxWidth:210, autoPanPaddingTopLeft:[40,105], autoPanPaddingBottomRight:[30,65]
@@ -123,7 +123,7 @@ function createEntranceLayer(map, doors) {
         const group = groups.get(name);
         if (!group) return;
         map.closePopup();
-        const bounds = group.getBounds();
+        const bounds = group.getBounds().extend(L.latLngBounds(buildings[name]));
         const zoom = map.getBoundsZoom(bounds, false, L.point(96,210));
         focused = group;
         map.setView(bounds.getCenter(), Math.min(19, Math.max(minZoom, zoom)), {animate:false});
