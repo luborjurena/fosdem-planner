@@ -55,17 +55,33 @@ test('building estimates include one extra minute for entry', () => {
     assert.equal(walking.summary(0, false), '~1 min walk · <10 m');
 });
 
-test('building H uses both ULB doors on Avenue Paul Héger for walking estimates', () => {
+test('all mapped doors are connected and have no remaining walk at the pin', () => {
+    for (const {ref, building, position:[lat,lng]} of network.entrances) {
+        assert.equal(walking.distances({lat,lng,accuracy:5}, network)[building], 0, ref);
+    }
+    const u = network.entrances.filter(d => d.building === 'U');
+    assert.deepEqual(Array.from(u, d => d.ref).sort(), ['UA2','UB1','UB2','UC1','UC2','UD1','UD2']);
+    const f1 = walking.distances({lat:50.813440, lng:4.382526, accuracy:5}, network);
+    assert.ok(f1.F <= 2);
+});
+
+test('H1 and the door facing Janson serve H.13xx, H2 is up the steps by H.2215', () => {
     const doors = network.entrances.filter(door => door.building === 'H');
     assert.equal(doors.length, 3);
-    const lower = doors.filter(d => d.level === '1');
-    assert.deepEqual(Array.from(lower, d => d.ref).sort(), ['H1', 'H2']);
-    assert.ok(doors.some(d => d.side.includes('Janson') && d.level == null));
-    for (const [lat, lng] of [[50.812592, 4.379865], [50.812850, 4.380804]]) {
-        assert.ok(walking.distances({lat, lng, accuracy:5}, network).H <= 12);
-    }
+    const byRef = Object.fromEntries(doors.map(d => [d.ref, d]));
+    assert.equal(byRef.H1.level, '1');
+    assert.equal(byRef['H · J'].level, '1');
+    assert.equal(byRef.H2.level, '2');
+    assert.deepEqual(Array.from(byRef.H1.position), [50.812592, 4.379865]);
+    assert.deepEqual(Array.from(byRef.H2.steps), [50.812850, 4.380804]);
+    const toH = (lat, lng) => walking.distances({lat, lng, accuracy:5}, network).H;
+    const steps = toH(...byRef.H2.steps);
+    assert.ok(steps >= 5 && steps <= 8);
+    assert.ok(toH(50.8128328, 4.3808178) > steps); // pavement
+    assert.ok(toH(50.8127495, 4.3807944) >= 16); // street, including steps
+    assert.ok(toH(50.812904, 4.380771) < 2);
     const matrix = JSON.parse(fs.readFileSync(__dirname + '/../../main/assets/walks.json', 'utf8'));
     assert.ok(matrix.AW.H < 100 && matrix.F.H < 110);
-    assert.ok(matrix.J.H < 10); // The upper entrance still connects to Janson.
+    assert.ok(matrix.J.H < 10);
     for (const [id, metres] of Object.entries(matrix.H)) assert.equal(matrix[id].H, metres);
 });

@@ -75,9 +75,15 @@ body.detail .offline-toggle { display:none }
 body.detail #walk-status { display:none }
 #sheet .walk { margin-bottom:5px; font-weight:bold; color:#2357ce }
 .dark #sheet .walk { color:#bcd3ff }
-.entrance { display:flex; align-items:center; justify-content:center }
-.entrance span { white-space:nowrap; display:flex; gap:2px; align-items:center; background:#075b54; color:white; padding:3px 4px; font:bold 11px sans-serif; border-radius:7px; border:2px solid white; box-shadow:0 1px 5px #0006 }
-.entrance.main span { background:#442187 }
+.entrance { --pin:#075b54; display:flex; align-items:flex-start; justify-content:center }
+.entrance.main { --pin:#442187 }
+.entrance.below { align-items:flex-end }
+.entrance span { white-space:nowrap; display:flex; gap:2px; align-items:center; background:var(--pin); color:white; padding:3px 4px; font:bold 11px sans-serif; border-radius:7px; border:2px solid white; box-shadow:0 1px 5px #0006 }
+.entrance::before, .entrance::after { content:''; position:absolute; box-sizing:border-box; background:var(--pin); bottom:0 }
+.entrance::before { width:3px; height:12px; bottom:5px }
+.entrance::after { width:10px; height:10px; border:2px solid white; border-radius:50%; box-shadow:0 1px 3px #0008 }
+.entrance.below::before { top:5px }
+.entrance.below::after { top:0 }
 .entrance-info { font:14px/1.45 sans-serif; color:#241636 }
 .entrance-info small { display:block; margin-top:5px; color:#605a6e }
 </style>

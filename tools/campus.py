@@ -40,21 +40,24 @@ ENTRANCE_IDS = {
     'AZ': [5639405678],
     'B': [11401999682],
     'F': [1028862529, 5387449486, 5639405674, 11401972761, 11401972762],
-    'H': [4664238004],  # Upper entrance opposite Janson. H1/H2 are below.
+    'H': [4664238004],  # Opposite Janson. H1/H2 are absent from OSM.
     'J': [242935270, 2465448070, 3979964559, 4664238002, 4664238006],
     'K': [4554039246, 11581597274, 3979964565],
     'U': [4121767698, 4121767699, 4121767700, 4121767701, 5639414582, 5639414591, 5639414593],
 }
 
 
-# ULB Solbosch map, “Portes” layer (2027-01-01). OSM only tags a side
-# entrance opposite Janson. Add the two lower doors identified by ULB.
+# ULB Solbosch, “Portes” (2027-01-01). These are entrance names, not OSM levels.
 # https://umap.openstreetmap.fr/fr/datalayer/228397/b06ce917-5dbc-47b5-9e15-56ea5affeb00/
-# Each door has a pavement approach and an approach from Avenue Paul Héger.
-ULB_DOORS = {
-    'H1': ((50.812592, 4.379865), 'H1-pavement', '6257026869'),
-    'H2': ((50.812850, 4.380804), '8887777390', '7169538569'),
+U_REFS = {
+    '4121767698': 'UD2', '4121767699': 'UB2', '4121767700': 'UA2', '4121767701': 'UC2',
+    '5639414582': 'UC1', '5639414591': 'UD1', '5639414593': 'UB1',
 }
+H1 = (50.812592, 4.379865)
+H2_STEPS = (50.812850, 4.380804)
+# Estimated from the FOSDEM floor plan, about 6.5 m back from ULB's stair pin.
+# See README for the control points and limitations.
+H2 = (50.812904, 4.380771)
 
 
 def tags(element):
@@ -121,29 +124,46 @@ def build_map(nodes, ways):
         ids = [node.get('ref') for node in way.findall('nd')]
         if walkable(properties):
             for a, b in zip(ids, ids[1:]):
-                length = distance(nodes[a], nodes[b])
-                graph[a].append((length, b))
-                graph[b].append((length, a))
+                connect(nodes, graph, a, b)
         if len(ids) >= 2 and any(in_bounds(nodes[i]) for i in ids):
             layers[layer].append([[round(x, 6), round(y, 6)] for x, y in map(nodes.get, ids)])
     return layers, graph
 
 
-def split_h1_pavement(nodes, graph):
-    # H1 faces the middle of a 66 m OSM segment. Split it at the closest
-    # point so a user beside the door need not walk to one end and back.
-    a, b = '619875386', '8887777388'
-    point, vertex, _ = ULB_DOORS['H1']
+def connect(nodes, graph, a, b):
+    length = distance(nodes[a], nodes[b])
+    graph[a].append((length, b))
+    graph[b].append((length, a))
+
+
+def split_pavement(nodes, graph, vertex, point, a, b):
+    # Project onto the path so walkers need not go to an endpoint and back.
     length = distance(nodes[a], nodes[b])
     t = (distance(nodes[a], point)**2 + length**2 - distance(nodes[b], point)**2) / (2 * length**2)
     if not 0 < t < 1:
-        raise ValueError('Review the H1 pavement segment')
+        raise ValueError(f'Review the pavement segment for {vertex}')
     nodes[vertex] = tuple(x + t * (y - x) for x, y in zip(nodes[a], nodes[b]))
     for end, other in [(a, b), (b, a)]:
         graph[end].remove((length, other))
-        gap = distance(nodes[end], nodes[vertex])
-        graph[end].append((gap, vertex))
-        graph[vertex].append((gap, end))
+        connect(nodes, graph, end, vertex)
+
+
+def entrance_paths(nodes, graph):
+    split_pavement(nodes, graph, 'H1-pavement', H1, '619875386', '8887777388')
+    # Both ends of F face long segments of Chemin Suzanne Tassier.
+    split_pavement(nodes, graph, 'F-west', nodes['11401972761'], '5382789485', '1029205929')
+    split_pavement(nodes, graph, 'F-east', nodes['11401972762'], '1029205941', '26032333')
+
+    # Add short dead ends to the walking graph. A fix at the door should
+    # not first snap to the pavement and then count the approach twice.
+    nodes.update({'H1': H1, 'H2-steps': H2_STEPS, 'H2': H2})
+    for a, b in [('1028862943', '11401972759'), ('1028863104', '11401972766'),  # AW, AY
+                 ('1029839882', '11401999682'),  # B
+                 ('H1-pavement', 'H1'), ('8887777390', 'H2-steps'), ('H2-steps', 'H2'),
+                 ('F-west', '11401972761'), ('F-east', '11401972762')]:
+        if a not in graph or b in graph or distance(nodes[a], nodes[b]) > 8:
+            raise ValueError(f'Review the walking approach to {b}')
+        connect(nodes, graph, a, b)
 
 
 def target_links(nodes, graph, doors):
@@ -156,26 +176,40 @@ def target_links(nodes, graph, doors):
             if door.get('entrance') not in ('main', 'yes') or door.get('access') in ('private', 'no'):
                 raise ValueError(f'Review entrance {node} for {building}')
             point = nodes[node]
-            gap, vertex = (0, node) if node in graph else min((distance(point, nodes[i]), i) for i in graph)
-            if gap > 15:
-                raise ValueError(f'No nearby walking path for entrance {node}')
-            links[building].append((gap, vertex))
-            entrances.append(dict(building=building, position=point, main=door['entrance'] == 'main',
-                                  ref=door.get('ref', building).upper(), level=door.get('level'),
-                                  wheelchair=door.get('wheelchair')))
+            if node not in graph:
+                raise ValueError(f'Review the walking path to entrance {node}')
+            links[building].append((0, node))
+            entry = dict(building=building, position=point, main=door['entrance'] == 'main',
+                         ref=door.get('ref', building).upper(), level=door.get('level'),
+                         wheelchair=door.get('wheelchair'))
+            if building == 'U':
+                entry.update(ref=U_REFS[node], source='ULB Solbosch / OpenStreetMap', level=None)
+            elif building == 'H':
+                entry.update(ref='H · J', side='Facing Janson · H.13xx', level='1',
+                             source='OpenStreetMap / FOSDEM plan')
+            entrances.append(entry)
 
-    # H1/H2 are door names, not floor numbers. Keep the unnumbered
-    # Janson-side entrance distinct without guessing its floor number.
-    for entrance in entrances:
-        if entrance['building'] == 'H':
-            entrance.update(ref='H · J', side='Upper level facing Janson')
+    # ULB marks another F1 entrance where OSM footway 96852559 ends on
+    # the building outline. The node itself lacks an entrance tag.
+    f1 = '1122286669'
+    if f1 not in graph or distance(nodes[f1], (50.813440, 4.382526)) > 2:
+        raise ValueError('Review the F1 entrance on Avenue Paul Héger')
+    links['F'].append((0, f1))
+    entrances.append(dict(building='F', position=nodes[f1], ref='F1', source='ULB Solbosch / OpenStreetMap'))
 
-    for ref, (point, pavement, avenue) in ULB_DOORS.items():
-        for vertex in (pavement, avenue):
-            if vertex not in graph or distance(point, nodes[vertex]) > 15:
-                raise ValueError(f'Review the walking approach to {ref}')
-            links['H'].append((distance(point, nodes[vertex]), vertex))
-        entrances.append(dict(building='H', position=point, ref=ref, source='ULB Solbosch', level='1', side='Avenue Paul Héger'))
+    # The avenue is a separate OSM way. Count the stairs even when the
+    # location fix snaps to the street instead of the adjacent pavement.
+    for ref, approach, avenue in [('H1', H1, '6257026869'), ('H2', H2_STEPS, '7169538569')]:
+        if avenue not in graph or distance(approach, nodes[avenue]) > 15:
+            raise ValueError(f'Review the avenue approach to {ref}')
+        links['H'].append((0, ref))
+        links['H'].append((distance(nodes[avenue], approach) + distance(approach, nodes[ref]), avenue))
+    entrances.append(dict(building='H', position=H1, ref='H1', level='1',
+                          side='Avenue Paul Héger · Under the mural · H.13xx',
+                          source='ULB Solbosch / FOSDEM plan'))
+    entrances.append(dict(building='H', position=H2, ref='H2', level='2', steps=H2_STEPS,
+                          side='Avenue Paul Héger · Up the steps to H.2215',
+                          source='ULB steps / Door estimated from FOSDEM plan'))
 
     for name, _, lat, lng in STOPS + BUYL_PLATFORMS:
         choices = [(distance((lat, lng), nodes[i]), i) for i in graph]
@@ -201,7 +235,7 @@ def shortest_distances(graph, starts):
 
 
 def walking_data(nodes, graph, doors):
-    split_h1_pavement(nodes, graph)
+    entrance_paths(nodes, graph)
     entrances, links = target_links(nodes, graph, doors)
     distances = {name: shortest_distances(graph, starts) for name, starts in links.items()}
     connected = set.intersection(*(set(table) for table in distances.values()))

@@ -31,5 +31,5 @@
     <string name="show_entrances">Show entrances</string>
     <string name="building_with_walk">%1$s   %2$s</string>
     <string name="walk_from_here">From here · %1$s</string>
-    <string name="h_entrances">H1 and H2 open onto Avenue Paul Héger at level 1. The entrance facing Janson is higher up. Walking times are to the nearest entrance.</string>
+    <string name="h_entrances">H.13xx · Level 1 — H1 under the mural on Avenue Paul Héger or the door facing Janson.\nH.2215 · Level 2 — H2 up the steps on the same avenue, towards F.\nWalking times are to the nearest entrance. Check signs for open doors.</string>
 </resources>

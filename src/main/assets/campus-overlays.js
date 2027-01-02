@@ -92,8 +92,15 @@ function entranceMarker(door) {
     symbol.innerHTML = '<svg width="14" height="16" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 6V2h9v14H5v-4M0 9h10M7 6l3 3-3 3"/></svg>';
     const showRef = door.building === 'U' || door.building === 'H';
     if (showRef) symbol.append(door.ref);
-    const icon = L.divIcon({className:door.main ? 'entrance main' : 'entrance',
-        html:symbol, iconSize:[showRef ? 48 : 30, 30]});
+    // Keep the dot on the door. Put labels on opposite sides of close pairs.
+    const below = ['H · J', 'H1', 'UB1', 'UC1'].includes(door.ref)
+        || (door.building === 'F' && door.level === '0');
+    const width = showRef ? 54 : 32;
+    const icon = L.divIcon({
+        className:'entrance' + (door.main ? ' main' : '') + (below ? ' below' : ''),
+        html:symbol, iconSize:[width,42], iconAnchor:[width/2,below ? 5 : 37],
+        popupAnchor:[0,below ? -5 : -37]
+    });
     return L.marker(door.position, {icon, title, zIndexOffset:300})
         .bindPopup(entrancePopup(door, title), {
             maxWidth:210, autoPanPaddingTopLeft:[40,105], autoPanPaddingBottomRight:[30,65]
@@ -105,16 +112,23 @@ function createEntranceLayer(map, doors) {
     const groups = new Map();
     for (const door of doors) {
         if (!groups.has(door.building)) groups.set(door.building, L.featureGroup());
-        groups.get(door.building).addLayer(entranceMarker(door));
+        const group = groups.get(door.building);
+        if (door.steps) {
+            const path = [door.steps, door.position];
+            group.addLayer(L.polyline(path, {interactive:false, color:'white', weight:7, opacity:1}));
+            group.addLayer(L.polyline(path, {interactive:false, color:'#075b54', weight:5,
+                lineCap:'butt', dashArray:'2 2', opacity:1}));
+        }
+        group.addLayer(entranceMarker(door));
     }
 
     // Isolate adjacent doors on shared walls until the user pans or zooms out.
     let focused = null;
+    let focusZoom = minZoom;
     function update() {
-        const visible = map.getZoom() >= minZoom;
-        if (!visible) focused = null;
+        if (map.getZoom() < focusZoom) focused = null;
         for (const group of groups.values()) {
-            if (visible && (!focused || focused === group)) group.addTo(map);
+            if (focused ? focused === group : map.getZoom() >= minZoom) group.addTo(map);
             else group.remove();
         }
     }
@@ -124,9 +138,13 @@ function createEntranceLayer(map, doors) {
         if (!group) return;
         map.closePopup();
         const bounds = group.getBounds().extend(L.latLngBounds(buildings[name]));
-        const zoom = map.getBoundsZoom(bounds, false, L.point(96,210));
+        // F and U can be wider than the screen at the normal door zoom.
+        const size = map.getSize();
+        const padding = L.point(Math.min(88, size.x/4), Math.min(160, size.y/3));
+        const zoom = Math.min(19, map.getBoundsZoom(bounds, false, padding));
+        focusZoom = Math.min(minZoom, zoom);
         focused = group;
-        map.setView(bounds.getCenter(), Math.min(19, Math.max(minZoom, zoom)), {animate:false});
+        map.setView(bounds.getCenter(), zoom, {animate:false});
         update();
     }
 
